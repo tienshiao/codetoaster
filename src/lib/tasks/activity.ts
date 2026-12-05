@@ -1,4 +1,5 @@
 import type { TaskRow } from "../db";
+import { diskFull } from "../disk-full";
 import { isUserInput } from "../xtmux/user-input";
 import type { TaskHost } from "./host";
 import type { TaskUpdate } from "./store";
@@ -103,7 +104,15 @@ export class TaskActivity {
     this.outputEdgeAt.set(ptyId, now);
     // The write's own read-back is what confirms the row is still there, so
     // a rank is never cached or reported for a task that is gone.
-    const row = rerank ? this.stampRank(taskId, now) : this.host.store.update(taskId, { last_active_at: now });
+    let row: TaskRow | undefined;
+    try {
+      row = rerank ? this.stampRank(taskId, now) : this.host.store.update(taskId, { last_active_at: now });
+    } catch (err) {
+      // A full disk (TASK-158): the edge still happened and is still
+      // announced, but no rank moved, so none is reported or cached.
+      if (!diskFull.absorb(err, `activity for task ${taskId}`)) throw err;
+      return { longGap };
+    }
     if (!row) return { longGap: false };
     return rerank ? { rankAt: now, longGap } : { longGap };
   }
@@ -182,7 +191,15 @@ export class TaskActivity {
     const now = Date.now();
     const rankAt = this.rankOf(taskId);
     if (rankAt === undefined || now - rankAt < RERANK_QUIET_MS) return;
-    if (this.stampRank(taskId, now)) this.host.broadcastTask(taskId);
+    let row: TaskRow | undefined;
+    try {
+      row = this.stampRank(taskId, now);
+    } catch (err) {
+      // The keystroke has already gone to the terminal; only the rank is lost.
+      if (!diskFull.absorb(err, `the rank of task ${taskId}`)) throw err;
+      return;
+    }
+    if (row) this.host.broadcastTask(taskId);
   }
 
   /** Back-date a PTY's last output edge. For tests: the rank rule waits on
@@ -241,10 +258,17 @@ export class TaskActivity {
     // `harvest_after` and is suspended out from under a user who has only just
     // reopened it. Same restamp, and the same reason, as the `/clear` and
     // resume case in `transitionFor`.
-    this.host.store.update(taskId, {
-      agent_state: next,
-      ...(next === "idle" ? { idle_since: Date.now() } : {}),
-    });
+    try {
+      this.host.store.update(taskId, {
+        agent_state: next,
+        ...(next === "idle" ? { idle_since: Date.now() } : {}),
+      });
+    } catch (err) {
+      // Nothing changed, so there is nothing to broadcast; the next edge
+      // tries again.
+      if (!diskFull.absorb(err, `the state of task ${taskId}`)) throw err;
+      return;
+    }
     this.host.broadcastTask(taskId);
   }
 
@@ -259,7 +283,13 @@ export class TaskActivity {
       // idle, that is a better answer than `unknown` and replacing it would
       // be a downgrade.
       if (this.host.store.get(taskId)?.agent_state !== "starting") return;
-      this.host.store.update(taskId, { agent_state: "unknown" });
+      try {
+        this.host.store.update(taskId, { agent_state: "unknown" });
+      } catch (err) {
+        // A timer: a throw out of here is one Bun exits on.
+        if (!diskFull.absorb(err, `the state of task ${taskId}`)) throw err;
+        return;
+      }
       this.host.broadcastTask(taskId);
     }, this.hookGraceMs);
     // Nothing should be held open waiting to relabel a task.

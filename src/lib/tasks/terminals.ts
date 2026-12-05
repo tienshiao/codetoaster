@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { ProcessRoot } from "../processes";
 import { taskEnv } from "../agent/spawn";
+import { diskFull } from "../disk-full";
 import type { Pty } from "../xtmux/pty";
 import { PtyManager, type SpawnOptions } from "../xtmux/pty-manager";
 import { sendFrame } from "../xtmux/socket";
@@ -97,7 +98,15 @@ export class TaskTerminals {
       // task that resumed perfectly well on the second attempt advertises the
       // first attempt's death for the rest of its life.
       if (this.ptyToTask.get(pty.id) !== taskId) return;
-      this.host.store.update(taskId, { agent_state: "exited", exit_code: code });
+      try {
+        this.host.store.update(taskId, { agent_state: "exited", exit_code: code });
+      } catch (err) {
+        // A full disk (TASK-158). The row keeps its last agent state, but
+        // the task's info still reports the terminal as exited (off the PTY,
+        // not the row), so the broadcast below says so; dying here would end
+        // every other task's agent too.
+        if (!diskFull.absorb(err, `the exit of task ${taskId}`)) throw err;
+      }
       this.host.broadcastTask(taskId);
     });
     // The terminal title is part of every task's info, and clients project it

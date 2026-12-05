@@ -1,5 +1,6 @@
 import { taskManager } from "../lib/tasks/manager";
 import { isHookPayload } from "../lib/agent/hook-state";
+import { diskFull } from "../lib/disk-full";
 
 // Where `codetoaster hook` reports to (docs/v2-architecture.md §4.2). This is
 // the half of the loop that makes the task list informative: `busy` / `idle` /
@@ -29,7 +30,11 @@ export const hookRoutes = {
       try {
         applied = taskManager.applyHook(req.params.id, payload);
       } catch (e) {
-        console.error("Could not apply a hook payload:", e);
+        // A full disk goes through the rate-limited reporter (TASK-158): an
+        // agent hooks every tool call, and this log is on that same disk.
+        if (!diskFull.absorb(e, `a hook for task ${req.params.id}`)) {
+          console.error("Could not apply a hook payload:", e);
+        }
         return new Response(null, { status: 204 });
       }
       // 200 when the row moved, 204 when it did not. The reporter ignores

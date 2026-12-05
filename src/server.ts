@@ -26,6 +26,7 @@ import { diagnosticsRoutes } from "./api/diagnostics";
 import { MemorySampler } from "./lib/diagnostics";
 import { LoadSampler, wireLoadSampler } from "./lib/system-load";
 import { DiskSampler } from "./lib/disk-space";
+import { routeError } from "./lib/disk-full";
 import { expandTilde } from "./lib/tilde";
 import { dirname } from "node:path";
 import { watchPool } from "./lib/tasks/watch-pool";
@@ -383,6 +384,9 @@ export function startServer(options?: ServerOptions) {
       }
       return new Response("Not found", { status: 404 });
     },
+
+    // A route whose write hit a full disk answers 507 (TASK-158).
+    error: routeError,
 
     development: !production && {
       hmr: true,

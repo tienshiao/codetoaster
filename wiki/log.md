@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-04
+* **Creation**: [A throw from a timer ends the daemon, and a full disk throws](/gotchas/disk-full-kills-the-daemon.md) for TASK-158: which uncaught throws Bun survives by source, the two crashes on `SQLITE_FULL` through `stampActivity`, `diskFull.absorb` around every write made outside a request, the rate-limited log, the 507 from `routeError`, and why there is no process-wide handler.
 * **Update**: [System load sampler and rail meters](/modules/system-load.md) for TASK-157, retitled from "rail indicator": Memory and Disk space sections covering why `os.freemem()` is wrong on macOS, the `host_statistics64`/sysctl reader over `bun:ffi`, `/proc/meminfo` on Linux, pressure-based high, statfs available blocks per device for the data directory and project volumes, the 10 GiB low threshold, and readers that never throw. Also the shared `meter-parts.tsx`, the memory and disk cards, and the Linux memory limit.
 
 ## 2026-11-24
