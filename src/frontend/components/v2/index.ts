@@ -73,6 +73,11 @@ export type { ExplorerRailItem, ExplorerRailProps } from "./ExplorerRail";
 
 export { SystemLoadIndicator } from "./SystemLoad";
 export type { SystemLoadIndicatorProps, SystemLoadReading } from "./SystemLoad";
+export { MemoryMeter } from "./MemoryMeter";
+export type { MemoryMeterProps } from "./MemoryMeter";
+export { DiskMeter } from "./DiskMeter";
+export type { DiskMeterProps } from "./DiskMeter";
+export type { MemoryFigures, MemoryPoint, VolumeFigures, DiskPoint } from "./machine-meters";
 
 export { StatusBar } from "./StatusBar";
 export type { StatusBarProps } from "./StatusBar";

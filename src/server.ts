@@ -25,6 +25,9 @@ import { symbolRoutes } from "./api/symbols";
 import { diagnosticsRoutes } from "./api/diagnostics";
 import { MemorySampler } from "./lib/diagnostics";
 import { LoadSampler, wireLoadSampler } from "./lib/system-load";
+import { readVolumes } from "./lib/disk-space";
+import { expandTilde } from "./lib/tilde";
+import { dirname } from "node:path";
 import { watchPool } from "./lib/tasks/watch-pool";
 import { cacheStats as highlightCacheStats } from "./lib/highlight/cache";
 import { startSymbolSweep, symbolStoreStats } from "./lib/symbols/store";
@@ -196,7 +199,19 @@ export function startServer(options?: ServerOptions) {
   // Machine-wide load for the side rail (TASK-149): one sampler whatever the
   // number of clients, from boot so a page load is handed history, and each
   // tick serialized once and pushed down the socket every client already has.
-  const loadSampler = new LoadSampler();
+  // Memory rides along from the platform's reader, and free space is read for
+  // every volume holding the data directory or a project (TASK-157), the list
+  // taken afresh each tick so a project added or removed is followed.
+  const dataDir = dirname(dbPath);
+  const loadSampler = new LoadSampler({
+    disk: () =>
+      readVolumes([
+        { path: dataDir, label: "CodeToaster data" },
+        ...taskManager
+          .getProjects()
+          .map((p) => ({ path: expandTilde(p.initialPath), label: p.name })),
+      ]),
+  });
   const loadSocket = wireLoadSampler(loadSampler, taskManager);
   loadSampler.start();
 

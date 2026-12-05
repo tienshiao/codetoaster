@@ -7,6 +7,8 @@ const sample = (at: number, cpu: number | null = 10): LoadSample => ({
   cpu,
   load: [1, 1, 1],
   cores: 8,
+  memory: null,
+  disk: [],
 });
 
 test("the history replaces whatever was held", () => {

@@ -1,6 +1,13 @@
 import * as os from "os";
 import { sendFrame, type FrameSink } from "./xtmux/socket";
-import type { LoadHistoryMessage, LoadSample, LoadSampleMessage } from "./xtmux/types";
+import type {
+  DiskVolume,
+  LoadHistoryMessage,
+  LoadSample,
+  LoadSampleMessage,
+  MemoryReading,
+} from "./xtmux/types";
+import { readMemory } from "./machine-memory";
 
 export type { LoadSample } from "./xtmux/types";
 
@@ -12,6 +19,10 @@ export type { LoadSample } from "./xtmux/types";
  * Activity Monitor graph — is this box busy, and has it been. So the figure is
  * the share of all cores' time that was not idle between two readings of
  * `os.cpus()`, beside `os.loadavg()`.
+ *
+ * Memory and free disk space ride the same tick (TASK-157): read by
+ * `machine-memory.ts` and `disk-space.ts`, and handed in so a test can script
+ * them as it scripts the CPU counters.
  *
  * Kept apart from `MemorySampler` (TASK-134), which watches the daemon's own
  * footprint for the log. The two share a shape — start, stop, an injected
@@ -39,6 +50,11 @@ export interface LoadSamplerOptions {
   loadavg?: () => number[];
   now?: () => number;
   capacity?: number;
+  /** Machine memory. Defaults to this platform's reader. */
+  memory?: () => MemoryReading | null;
+  /** The volumes worth watching. Defaults to none: which paths matter is the
+   * server's to say. */
+  disk?: () => DiskVolume[];
 }
 
 interface Totals {
@@ -67,6 +83,8 @@ export class LoadSampler {
   private readonly cpus: () => CpuTimes[];
   private readonly loadavg: () => number[];
   private readonly now: () => number;
+  private readonly memory: () => MemoryReading | null;
+  private readonly disk: () => DiskVolume[];
   readonly capacity: number;
   /** A fixed ring: `next` is where the next sample goes, `size` how many of
    * the slots hold one. */
@@ -82,6 +100,8 @@ export class LoadSampler {
     this.cpus = options.cpus ?? os.cpus;
     this.loadavg = options.loadavg ?? os.loadavg;
     this.now = options.now ?? Date.now;
+    this.memory = options.memory ?? (() => readMemory());
+    this.disk = options.disk ?? (() => []);
     this.capacity = Math.max(1, options.capacity ?? LOAD_CAPACITY);
     this.ring = new Array(this.capacity);
   }
@@ -119,12 +139,33 @@ export class LoadSampler {
       cpu: usable ? round((dBusy / dTotal) * 100, 1) : null,
       load: [round(one, 2), round(five, 2), round(fifteen, 2)],
       cores: current.cores,
+      memory: this.readMemory(),
+      disk: this.readDisk(),
     };
     this.ring[this.next] = sample;
     this.next = (this.next + 1) % this.capacity;
     this.size = Math.min(this.size + 1, this.capacity);
     for (const listener of [...this.listeners]) listener(sample);
     return sample;
+  }
+
+  /** The readers are written never to throw; this is the backstop for one that
+   * does anyway. `sample` runs on a timer, where an exception would end the
+   * daemon, and a reading lost is only a gap in a chart. */
+  private readMemory(): MemoryReading | null {
+    try {
+      return this.memory();
+    } catch {
+      return null;
+    }
+  }
+
+  private readDisk(): DiskVolume[] {
+    try {
+      return this.disk();
+    } catch {
+      return [];
+    }
   }
 
   /** The kept samples, oldest first. A copy: the ring is reused in place. */

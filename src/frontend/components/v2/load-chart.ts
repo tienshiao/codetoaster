@@ -25,7 +25,7 @@ export function isHighLoad(cpu: number | null | undefined): boolean {
 /** The samples inside the window ending at the newest one: what the chart
  * plots, and so the only ones a peak or a low may be taken over. The ring
  * reaches further back than the window after a sleep. */
-export function inWindow<T extends LoadPoint>(points: readonly T[], windowMs: number): T[] {
+export function inWindow<T extends { at: number }>(points: readonly T[], windowMs: number): T[] {
   const end = points.at(-1)?.at;
   if (end === undefined) return [];
   return points.filter((p) => p.at >= end - windowMs);
@@ -64,22 +64,35 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
  * counts as the last point if it is the newest.
  */
 export function loadPaths(points: readonly LoadPoint[], box: PlotBox): LoadPaths {
+  return percentPaths(points, box, (p) => p.cpu);
+}
+
+/**
+ * `loadPaths` for any percentage a point carries — memory used, for the memory
+ * meter (TASK-157) — on the same fixed 0–100 scale, with the same breaks.
+ */
+export function percentPaths<T extends { at: number }>(
+  points: readonly T[],
+  box: PlotBox,
+  value: (point: T) => number | null,
+): LoadPaths {
   const { width, height, start, end, maxGapMs } = box;
   const span = Math.max(1, end - start);
   const x = (at: number) => r1(((at - start) / span) * width);
-  const y = (cpu: number) => r1(height - (Math.min(100, Math.max(0, cpu)) / 100) * height);
+  const y = (pct: number) => r1(height - (Math.min(100, Math.max(0, pct)) / 100) * height);
 
   const runs: { x: number; y: number }[][] = [];
   let run: { x: number; y: number }[] = [];
   let prevAt: number | null = null;
   for (const p of points) {
     if (p.at < start || p.at > end) continue;
-    if (p.cpu === null || (prevAt !== null && p.at - prevAt > maxGapMs)) {
+    const v = value(p);
+    if (v === null || (prevAt !== null && p.at - prevAt > maxGapMs)) {
       if (run.length) runs.push(run);
       run = [];
     }
     prevAt = p.at;
-    if (p.cpu !== null) run.push({ x: x(p.at), y: y(p.cpu) });
+    if (v !== null) run.push({ x: x(p.at), y: y(v) });
   }
   if (run.length) runs.push(run);
 
@@ -95,7 +108,7 @@ export function loadPaths(points: readonly LoadPoint[], box: PlotBox): LoadPaths
   // Only when the newest reading is itself a number: after a null the line
   // has stopped, and a dot back on the last good point would claim it is now.
   const newest = points.at(-1);
-  const last = newest && newest.cpu !== null && lastRun ? lastRun.at(-1)! : null;
+  const last = newest && value(newest) !== null && lastRun ? lastRun.at(-1)! : null;
   return { lines, areas, last };
 }
 

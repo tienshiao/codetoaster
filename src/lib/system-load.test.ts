@@ -5,7 +5,7 @@ import type { Server } from "bun";
 import { applyMigrations } from "./db";
 import { TaskManager } from "./tasks/manager";
 import { terminalSocketCompression } from "./xtmux/socket";
-import type { ServerMessage, WebSocketData } from "./xtmux/types";
+import type { DiskVolume, MemoryReading, ServerMessage, WebSocketData } from "./xtmux/types";
 import { LoadSampler, wireLoadSampler, type CpuTimes } from "./system-load";
 import { waitFor } from "../../test/wait";
 
@@ -31,6 +31,8 @@ function scripted(readings: CpuTimes[][], loads: number[][] = [[1.234, 0.5, 0.25
     loadavg: () => loads[Math.min(l++, loads.length - 1)]!,
     now: () => (t += 2_000),
     capacity: 4,
+    // Not this machine's: a test asserting a whole sample cannot know it.
+    memory: () => null,
   });
   return { sampler, reads: () => reads };
 }
@@ -103,7 +105,50 @@ describe("the sample", () => {
       cpu: 50,
       load: [3.14, 2.72, 1.41],
       cores: 1,
+      memory: null,
+      disk: [],
     });
+  });
+
+  test("carries what the memory and disk readers say, read once a tick", () => {
+    const memory: MemoryReading = {
+      total: 64,
+      used: 40,
+      pressure: "warn",
+      swap: { used: 5, total: 7 },
+      breakdown: { app: 24, wired: 4, compressed: 12, cached: 20 },
+    };
+    const disk: DiskVolume[] = [{ id: "16777233", holds: ["CodeToaster data"], total: 100, free: 3 }];
+    let memoryReads = 0;
+    let diskReads = 0;
+    const sampler = new LoadSampler({
+      cpus: () => [core(0, 0)],
+      loadavg: () => [0, 0, 0],
+      memory: () => (memoryReads++, memory),
+      disk: () => (diskReads++, disk),
+    });
+    sampler.baseline();
+    expect(memoryReads).toBe(0);
+    const sample = sampler.sample()!;
+    expect(sample.memory).toEqual(memory);
+    expect(sample.disk).toEqual(disk);
+    expect([memoryReads, diskReads]).toEqual([1, 1]);
+  });
+
+  test("a reader that throws costs its reading, not the sample or the daemon", () => {
+    const sampler = new LoadSampler({
+      cpus: () => [core(0, 0)],
+      loadavg: () => [0, 0, 0],
+      now: () => 5,
+      memory: () => {
+        throw new Error("dlopen failed");
+      },
+      disk: () => {
+        throw new Error("EACCES");
+      },
+    });
+    sampler.baseline();
+    expect(sampler.sample()).toMatchObject({ at: 5, memory: null, disk: [] });
   });
 });
 
@@ -192,6 +237,18 @@ describe("on this machine", () => {
     expect(got.cpu!).toBeLessThanOrEqual(100);
     for (const avg of got.load) expect(avg).toBeGreaterThanOrEqual(0);
   });
+
+  test("the default memory reader answers with this machine's memory", () => {
+    const sampler = new LoadSampler();
+    sampler.baseline();
+    const memory = sampler.sample()!.memory;
+    // On the platforms the daemon runs on, a reading; it must never be the
+    // "everything but free pages" figure, so used stays below the whole.
+    expect(memory).not.toBeNull();
+    expect(memory!.total).toBe(os.totalmem());
+    expect(memory!.used).toBeGreaterThan(0);
+    expect(memory!.used).toBeLessThan(memory!.total);
+  });
 });
 
 // Over a real Bun.serve with the real task manager's broadcast, wired the way
@@ -260,6 +317,40 @@ describe("over the terminal socket", () => {
     sampler.sample();
     expect(await waitFor(() => received.length >= 2)).toBe(true);
     expect(received[1]).toEqual({ type: "load", sample: sampler.history().at(-1)! });
+  });
+
+  test("memory and disk cross the socket in the history and in each tick", async () => {
+    const memory: MemoryReading = {
+      total: 68_719_476_736,
+      used: 43_826_413_568,
+      pressure: "normal",
+      swap: { used: 6_019_416_064, total: 7_516_192_768 },
+      breakdown: { app: 1, wired: 2, compressed: 3, cached: 4 },
+    };
+    let free = 17_000_000_000;
+    const sampler = new LoadSampler({
+      cpus: () => [core(0, 0)],
+      loadavg: () => [0, 0, 0],
+      memory: () => memory,
+      disk: () => [{ id: "1", holds: ["CodeToaster data", "codetoaster"], total: 994e9, free }],
+    });
+    sampler.baseline();
+    sampler.sample();
+    const srv = start(sampler);
+
+    const received = await connect(srv.port!);
+    expect(await waitFor(() => received.length >= 1)).toBe(true);
+    const history = received[0];
+    if (history?.type !== "loadHistory") throw new Error(`got ${history?.type}`);
+    expect(history.samples[0]!.memory).toEqual(memory);
+    expect(history.samples[0]!.disk[0]!.holds).toEqual(["CodeToaster data", "codetoaster"]);
+
+    free = 400_000_000;
+    sampler.sample();
+    expect(await waitFor(() => received.length >= 2)).toBe(true);
+    const tick = received[1];
+    if (tick?.type !== "load") throw new Error(`got ${tick?.type}`);
+    expect(tick.sample.disk[0]!.free).toBe(400_000_000);
   });
 
   test("a tick reads the machine once however many clients are connected", async () => {

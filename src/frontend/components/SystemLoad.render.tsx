@@ -29,7 +29,19 @@ vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 const { TaskProvider } = await import("@/frontend/TaskContext");
 const { SystemLoad } = await import("./SystemLoad");
 
-const sample = (at: number, cpu: number): LoadSample => ({ at, cpu, load: [1, 1, 1], cores: 4 });
+const GiB = 2 ** 30;
+
+const sample = (at: number, cpu: number, usedGiB = 32, freeGiB = 200): LoadSample => ({
+  at,
+  cpu,
+  load: [1, 1, 1],
+  cores: 4,
+  memory: { total: 64 * GiB, used: usedGiB * GiB, pressure: null, swap: null, breakdown: null },
+  disk: [{ id: "1", holds: ["CodeToaster data"], total: 900 * GiB, free: freeGiB * GiB }],
+});
+
+/** The meter's own figure, without its caption. */
+const figure = (meter: HTMLElement) => meter.querySelector("[data-figure]")!.textContent;
 
 test("the history on connect, then each tick, then a dash when the socket drops", () => {
   render(
@@ -37,8 +49,10 @@ test("the history on connect, then each tick, then a dash when the socket drops"
       <SystemLoad />
     </TaskProvider>,
   );
-  const meter = screen.getByRole("meter", { name: "System load" });
-  expect(meter.textContent).toBe("–");
+  const cpu = screen.getByRole("meter", { name: "System load" });
+  const memory = screen.getByRole("meter", { name: "Memory" });
+  const disk = screen.getByRole("meter", { name: "Disk space" });
+  for (const m of [cpu, memory, disk]) expect(figure(m)).toBe("–");
 
   act(() =>
     stubs.subscriber!.onMessage!({
@@ -48,14 +62,20 @@ test("the history on connect, then each tick, then a dash when the socket drops"
       samples: [sample(1_000, 12), sample(3_000, 17)],
     }),
   );
-  expect(meter.textContent).toBe("17%");
+  expect(figure(cpu)).toBe("17%");
+  expect(figure(memory)).toBe("50%");
+  expect(figure(disk)).toBe("200G");
 
-  act(() => stubs.subscriber!.onMessage!({ type: "load", sample: sample(5_000, 91) }));
-  expect(meter.textContent).toBe("91%");
-  expect(meter.getAttribute("aria-valuetext")).toBe("CPU 91%, high");
+  act(() => stubs.subscriber!.onMessage!({ type: "load", sample: sample(5_000, 91, 60, 4) }));
+  expect(figure(cpu)).toBe("91%");
+  expect(cpu.getAttribute("aria-valuetext")).toBe("CPU 91%, high");
+  expect(figure(memory)).toBe("94%");
+  expect(memory.getAttribute("aria-valuetext")).toBe("Memory 94% used, high");
+  expect(figure(disk)).toBe("4G");
+  expect(disk.getAttribute("aria-valuetext")).toBe("4 GB free of 900 GB, low");
 
   // A stale figure shown as live is worse than none; the reconnect's history
   // puts it back.
   act(() => stubs.subscriber!.onDisconnect!());
-  expect(meter.textContent).toBe("–");
+  for (const m of [cpu, memory, disk]) expect(figure(m)).toBe("–");
 });

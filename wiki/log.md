@@ -1,5 +1,8 @@
 # Wiki Update Log
 
+## 2026-12-04
+* **Update**: [System load sampler and rail meters](/modules/system-load.md) for TASK-157, retitled from "rail indicator": Memory and Disk space sections covering why `os.freemem()` is wrong on macOS, the `host_statistics64`/sysctl reader over `bun:ffi`, `/proc/meminfo` on Linux, pressure-based high, statfs available blocks per device for the data directory and project volumes, the 10 GiB low threshold, and readers that never throw. Also the shared `meter-parts.tsx`, the memory and disk cards, and the Linux memory limit.
+
 ## 2026-11-24
 * **Creation**: [Install a server binary and restart the daemon](/runbooks/install-server-binary.md) for TASK-156: `scripts/install-server.sh`, the old binary moved aside before cp and restored if the new one does not run, the start waiting for the old daemon to exit in its old directory, flags carried over from the running daemon, and the detached restart that survives being run from a CodeToaster terminal.
 * **Creation**: [Copying out of a terminal](/modules/terminal-copy.md) for TASK-155: `macOptionClickForcesSelection` for Option-drag on a Mac, the write-only OSC 52 handler and why it is not `@xterm/addon-clipboard`, the secure-context, focus and user-gesture limits on the clipboard write, Option-click options set per press from the mouse tracking mode, and OSC 52 writes taken only by a terminal on screen in a focused window.

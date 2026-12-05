@@ -204,6 +204,43 @@ export interface LoadSample {
   load: [number, number, number];
   /** Logical cores, the yardstick a load average is read against. */
   cores: number;
+  /** Machine memory (TASK-157), or null when this platform's reader is
+   * unavailable or failed this tick. */
+  memory: MemoryReading | null;
+  /** Free space on each volume holding the daemon's data or a project
+   * (TASK-157), in the order those were named. Empty when none could be read. */
+  disk: DiskVolume[];
+}
+
+/** Machine-wide memory, in bytes (TASK-157). */
+export interface MemoryReading {
+  total: number;
+  /** What the machine is using and cannot simply drop. On macOS Activity
+   * Monitor's "Memory Used" (app + wired + compressed), not `total -
+   * os.freemem()`, which counts the file cache as used. On Linux `MemTotal -
+   * MemAvailable`. */
+  used: number;
+  /** The kernel's own verdict, where it gives one (macOS). Null elsewhere. */
+  pressure: "normal" | "warn" | "critical" | null;
+  /** Swap in use and its current size, or null where unknown. */
+  swap: { used: number; total: number } | null;
+  /** Activity Monitor's split of `used`, plus the reclaimable file cache
+   * (macOS). Null elsewhere. */
+  breakdown: { app: number; wired: number; compressed: number; cached: number } | null;
+}
+
+/** One filesystem and what lives on it (TASK-157). */
+export interface DiskVolume {
+  /** The device id, as a string: what ties a volume across samples. */
+  id: string;
+  /** What the daemon keeps there, as the user knows it: "CodeToaster data",
+   * then project names. */
+  holds: string[];
+  /** Bytes. `free` is what an unprivileged process can still write — statfs's
+   * available blocks, the figure SQLite runs out of — not including the
+   * root-reserved or purgeable space a file manager may also count. */
+  total: number;
+  free: number;
 }
 
 /** The sampler's whole ring, oldest first: what a socket is sent on open, so a
