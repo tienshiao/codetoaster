@@ -95,7 +95,8 @@ export function bytesLabel(n: number | null | undefined): string {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let value = Math.max(0, n);
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  // Rounded, so 999.7 steps up a unit rather than printing as "1000".
+  while (Math.round(value) >= 1000 && unit < units.length - 1) {
     value /= 1024;
     unit++;
   }
@@ -112,7 +113,8 @@ export function compactBytes(n: number | null | undefined): string {
   const units = ["B", "K", "M", "G", "T", "P"];
   let value = Math.max(0, n);
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  // Rounded, so 999.7 steps up a unit rather than printing as "1000".
+  while (Math.round(value) >= 1000 && unit < units.length - 1) {
     value /= 1024;
     unit++;
   }

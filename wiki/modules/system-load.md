@@ -81,11 +81,12 @@ Each sample carries `memory: MemoryReading | null` (total, used, pressure, swap,
 
 # Disk space
 
-Each sample carries `disk: DiskVolume[]`, one entry per filesystem holding the daemon's data directory (the database's directory, labelled "CodeToaster data") or a registered project. `server.ts` builds that list afresh each tick from `taskManager.getProjects()`, so adding or removing a project is followed. `readVolumes` in `disk-space.ts` groups the paths by `stat().dev` and calls `statfs` once per device.[^disk][^server]
+Each sample carries `disk: DiskVolume[]`, one entry per filesystem holding the daemon's data directory (the database's directory, labelled "CodeToaster data") or a registered project. `server.ts` builds that list afresh each tick from `taskManager.getProjects()`, so adding or removing a project is followed. `DiskSampler` in `disk-space.ts` reads each path with `fs/promises` `stat` and `statfs`, and `groupVolumes` groups the readings by device.[^disk][^server]
 
+- **Never on the main thread.** A project on a disconnected network share or a spun-down disk can make `stat` block for seconds or for good, and a sync call there would stall every PTY, socket and route. So `read()` is synchronous but never waits. Each tick it starts a read of every path with none outstanding and answers from the reads that have landed. At most one read is in flight per path, so a hung path holds one worker thread and no more. A path whose read has been out longer than `staleMs` (10 s) is left out until it answers. `server.ts` primes it once at boot so the first tick has figures.
 - **Free is statfs's available blocks**, what an unprivileged process can still write. On APFS that leaves out the purgeable space Finder counts, which is right here because SQLite does not wait for the kernel to purge.
-- **A path that cannot be read** (an unplugged drive, a deleted directory) is left out of that tick, never thrown.
-- **Cost**: a `stat` and a `statfs` per path, about a microsecond each. A project on a hung network mount would block the tick. That case is accepted, not handled.
+- **A path that cannot be read** (an unplugged drive, a deleted directory) is left out, never thrown. A removed project's path is forgotten.
+- **Cost**: two async calls per path per tick, each about a microsecond of kernel time.
 
 **Low** is under 10 GiB free (`LOW_DISK_BYTES`). It is absolute rather than a share, because what runs out is room for the next write: 5% of a 2 TB disk is 100 GB nobody needs warning about.
 

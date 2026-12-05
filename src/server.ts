@@ -25,7 +25,7 @@ import { symbolRoutes } from "./api/symbols";
 import { diagnosticsRoutes } from "./api/diagnostics";
 import { MemorySampler } from "./lib/diagnostics";
 import { LoadSampler, wireLoadSampler } from "./lib/system-load";
-import { readVolumes } from "./lib/disk-space";
+import { DiskSampler } from "./lib/disk-space";
 import { expandTilde } from "./lib/tilde";
 import { dirname } from "node:path";
 import { watchPool } from "./lib/tasks/watch-pool";
@@ -201,17 +201,16 @@ export function startServer(options?: ServerOptions) {
   // tick serialized once and pushed down the socket every client already has.
   // Memory rides along from the platform's reader, and free space is read for
   // every volume holding the data directory or a project (TASK-157), the list
-  // taken afresh each tick so a project added or removed is followed.
+  // taken afresh each tick so a project added or removed is followed. Read in
+  // the background (a hung mount must not stall the daemon), and primed now
+  // so the first tick has something to say.
   const dataDir = dirname(dbPath);
-  const loadSampler = new LoadSampler({
-    disk: () =>
-      readVolumes([
-        { path: dataDir, label: "CodeToaster data" },
-        ...taskManager
-          .getProjects()
-          .map((p) => ({ path: expandTilde(p.initialPath), label: p.name })),
-      ]),
-  });
+  const diskSampler = new DiskSampler(() => [
+    { path: dataDir, label: "CodeToaster data" },
+    ...taskManager.getProjects().map((p) => ({ path: expandTilde(p.initialPath), label: p.name })),
+  ]);
+  diskSampler.read();
+  const loadSampler = new LoadSampler({ disk: () => diskSampler.read() });
   const loadSocket = wireLoadSampler(loadSampler, taskManager);
   loadSampler.start();
 

@@ -95,6 +95,7 @@ describe("byte labels", () => {
     expect(bytesLabel(926.35 * GiB)).toBe("926 GB");
     expect(bytesLabel(432 * MiB)).toBe("432 MB");
     expect(bytesLabel(1863 * GiB)).toBe("1.8 TB");
+    expect(bytesLabel(999.7 * GiB)).toBe("1 TB");
     expect(bytesLabel(0)).toBe("0 B");
     expect(bytesLabel(null)).toBe("–");
   });
@@ -107,7 +108,8 @@ describe("byte labels", () => {
     expect(compactBytes(1863 * GiB)).toBe("1.8T");
     expect(compactBytes(999 * GiB)).toBe("999G");
     expect(compactBytes(undefined)).toBe("–");
-    for (const n of [0.5, 9.96, 99.5, 999.4, 1023].map((g) => g * GiB)) {
+    expect(compactBytes(999.7 * GiB)).toBe("1T");
+    for (const n of [0.5, 9.96, 99.5, 999.4, 999.7, 1023].map((g) => g * GiB)) {
       expect(compactBytes(n).length).toBeLessThanOrEqual(4);
     }
   });
