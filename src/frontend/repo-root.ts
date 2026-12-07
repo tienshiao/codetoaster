@@ -18,10 +18,12 @@
  * base repository's worktrees.
  *
  * Import-free on purpose: hooks, stores and components all name a root, and
- * none of them should pull the others in to do it. The one import is the
- * token codec, which is import-free itself and shared with the server.
+ * none of them should pull the others in to do it. The imports are the token
+ * codec, shared with the server, and the machine registry (TASK-159.4); both
+ * are import-free themselves.
  */
 import { encodeWorktreeToken } from "@/lib/worktree-token";
+import { apiBase, machineOfProject, machineOfTask } from "./machines";
 
 /** A root named directly: a task's checkout or a project's directory. */
 export type BaseRoot = { kind: "task"; id: string } | { kind: "project"; id: string };
@@ -48,18 +50,20 @@ const PROJECT_PREFIX = "project:";
 const WORKTREE_PREFIX = "worktree:";
 
 /** URL prefix: `/api/tasks/<id>`, `/api/projects/<id>` or
- * `/api/worktrees/<token>`. */
+ * `/api/worktrees/<token>` — under `/api/m/<machine>` when the base task or
+ * project is a peer's, so every view built on a root follows it there. */
 export function rootApi(root: RepoRoot): string {
+  const base = baseRoot(root);
+  const api = apiBase(base.kind === "task" ? machineOfTask(base.id) : machineOfProject(base.id));
   if (root.kind === "worktree") {
     const token = encodeWorktreeToken({
       scope: root.base.kind === "task" ? "tasks" : "projects",
       id: root.base.id,
       path: root.path,
     });
-    return `/api/worktrees/${token}`;
+    return `${api}/worktrees/${token}`;
   }
-  const base = root.kind === "task" ? "/api/tasks" : "/api/projects";
-  return `${base}/${encodeURIComponent(root.id)}`;
+  return `${api}/${root.kind === "task" ? "tasks" : "projects"}/${encodeURIComponent(root.id)}`;
 }
 
 /** Where a working-tree image loads from: an image file's tab, and a

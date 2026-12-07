@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { taskStateOf, useTasks } from "@/frontend/TaskContext";
+import { keyedTasks, projectKey } from "@/frontend/machines";
 import { archiveSummary } from "@/frontend/archive-summary";
 import { groupByProject, selectTasks } from "@/frontend/task-list";
 import {
@@ -378,7 +379,11 @@ export function UnclaimedActions({
 
 interface ProjectActionsProps {
   project: ProjectInfo;
-  onSave: (name: string, initialPath: string, settings: Partial<ProjectSettings>) => void;
+  /** Absent for a peer's project (TASK-159.4): the settings dialog picks a
+   * path from this machine's disk, and the composer starts tasks here, so
+   * both wait for machine targeting (TASK-159.5). Delete is the same message
+   * wherever the project is, so it stays. */
+  onSave?: (name: string, initialPath: string, settings: Partial<ProjectSettings>) => void;
   onDelete: (id: string) => void;
   /** General is the fallback every orphaned task moves to, so deleting it would
    * leave them nowhere. The server refuses, and offering a button that opens a
@@ -389,8 +394,8 @@ interface ProjectActionsProps {
   /** Start a task in this project: the composer, opened with the project the
    * press was made under already chosen. First among the header's controls
    * because it is the one that is used, and the only one that is not
-   * administrative. */
-  onNewTask: () => void;
+   * administrative. Absent with `onSave`, for the same reason. */
+  onNewTask?: () => void;
 }
 
 function ProjectActions({ project, onSave, onDelete, deletable, onNewTask }: ProjectActionsProps) {
@@ -399,19 +404,25 @@ function ProjectActions({ project, onSave, onDelete, deletable, onNewTask }: Pro
   const name = project.name;
   return (
     <>
-      <IconButton icon={Plus} label={`New task in ${name}`} size="sm" onClick={onNewTask} />
-      <IconButton
-        icon={SlidersHorizontal}
-        label={`${name} settings`}
-        size="sm"
-        onClick={() => setSettingsOpen(true)}
-      />
-      <ProjectSettingsDialog
-        project={project}
-        open={settingsOpen}
-        onSave={onSave}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {onNewTask ? (
+        <IconButton icon={Plus} label={`New task in ${name}`} size="sm" onClick={onNewTask} />
+      ) : null}
+      {onSave ? (
+        <>
+          <IconButton
+            icon={SlidersHorizontal}
+            label={`${name} settings`}
+            size="sm"
+            onClick={() => setSettingsOpen(true)}
+          />
+          <ProjectSettingsDialog
+            project={project}
+            open={settingsOpen}
+            onSave={onSave}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </>
+      ) : null}
       {deletable ? (
       <IconButton
         icon={Trash2}
@@ -526,7 +537,29 @@ export function useTaskSidebar({
     createProject,
     updateProject,
     deleteProject,
+    self,
+    peers,
   } = useTasks();
+
+  // Machines (TASK-159.4). Nothing here applies with no peers: every row and
+  // project is then this machine's, keyed and drawn exactly as before.
+  const federated = peers.length > 0;
+  const offline = useMemo(
+    () => new Set(peers.filter((p) => !p.online).map((p) => p.name)),
+    [peers],
+  );
+  // The list keys a project by its id, and a peer's can collide with ours —
+  // every daemon has a `general` — so a peer's projects, and its tasks' links
+  // to them, are re-keyed for the list's purposes. The project and task
+  // objects the actions act on are the stamped originals.
+  const listedTasks = useMemo(() => keyedTasks(tasks), [tasks]);
+  const listedArchived = useMemo(() => keyedTasks(archivedTasks), [archivedTasks]);
+  const projectByKey = useMemo(
+    () => new Map(projects.map((p) => [projectKey(p.id, p.machine), p])),
+    [projects],
+  );
+  const machineLabel = (machine: string | undefined) =>
+    federated ? (machine ?? self) : undefined;
   // The filter, the grouping, the archived toggle and the closed groups live in
   // `sidebar-store`, not in this component (TASK-67). `/` and `/t/$slug` are
   // separate route components that each render their own `TaskShell`, so a
@@ -593,12 +626,13 @@ export function useTaskSidebar({
     if (showArchived) void loadArchivedTasks();
   }, [showArchived, loadArchivedTasks]);
   const handleDeleteUnclaimed = useCallback(
-    (path: string) => void deleteUnclaimedWorktree(path),
+    (path: string, machine?: string) => void deleteUnclaimedWorktree(path, machine),
     [deleteUnclaimedWorktree],
   );
-  const handleDeleteProject = useCallback((id: string) => deleteProject(id), [deleteProject]);
-
-  const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const handleDeleteProject = useCallback(
+    (id: string, machine?: string) => deleteProject(id, machine),
+    [deleteProject],
+  );
 
   /** One message for the whole dialog — the name, the path and the defaults
    * (TASK-61). `updateProject` takes all three because renaming, moving and
@@ -645,8 +679,8 @@ export function useTaskSidebar({
   }, [tasks, archivedTasks]);
 
   const projectNames = useMemo(
-    () => new Map(projects.map((p) => [p.id, p.name])),
-    [projects],
+    () => new Map([...projectByKey].map(([key, p]) => [key, p.name])),
+    [projectByKey],
   );
 
   // Recency across projects, flat, and in the order the server sent: `TaskInfo`
@@ -667,13 +701,13 @@ export function useTaskSidebar({
   // the row would draw twice under one React key. The live copy wins: it is the
   // one the socket is about to correct.
   const visible = useMemo(() => {
-    let all = tasks;
+    let all = listedTasks;
     if (showArchived) {
-      const live = new Set(tasks.map((t) => t.id));
-      all = [...tasks, ...archivedTasks.filter((t) => !live.has(t.id))];
+      const live = new Set(listedTasks.map((t) => t.id));
+      all = [...listedTasks, ...listedArchived.filter((t) => !live.has(t.id))];
     }
     return selectTasks(all, { labels, projectNames, filter, showArchived });
-  }, [tasks, archivedTasks, labels, projectNames, filter, showArchived]);
+  }, [listedTasks, listedArchived, labels, projectNames, filter, showArchived]);
 
   const rows = useMemo(() => {
     // Read inside the memo, not in the render body: as a dependency it changes
@@ -685,6 +719,12 @@ export function useTaskSidebar({
     return visible.map((task): ShellTask => {
       const label = labels.get(task.id) ?? task.title;
       const state = taskStateOf(task);
+      const where = federated
+        ? {
+            machine: machineLabel(task.machine),
+            offline: task.machine !== undefined && offline.has(task.machine),
+          }
+        : {};
       if (task.lifecycle === "archived") {
         // No `onClick`, and that is the sidebar agreeing with the server rather
         // than being cautious: `resumeTask` and `openTask` both refuse an
@@ -696,6 +736,7 @@ export function useTaskSidebar({
           title: label,
           state,
           archived: true,
+          ...where,
           meta: ago(task.lastActiveAt, now),
           indent: false,
           // An archived row gets a card too: it is the row whose title is
@@ -722,6 +763,7 @@ export function useTaskSidebar({
         // guess about a process — nothing was inferred from any output.
         hooks: task.hooks,
         preview: previewOf(task, label),
+        ...where,
         meta: ago(task.lastActiveAt, now),
         selected: task.id === selectedTaskId,
         indent: false,
@@ -760,6 +802,9 @@ export function useTaskSidebar({
     handleDeleteForGood,
     handleUnarchivePreview,
     handleUnarchive,
+    federated,
+    self,
+    offline,
   ]);
 
   // Each project's rank for the group order (TASK-141): the server's, which
@@ -769,22 +814,24 @@ export function useTaskSidebar({
   // that woke since would otherwise move its project only when the next
   // snapshot happened to land, mid-filter.
   const projectRanks = useMemo(() => {
-    const ranks = new Map<string, number | null>(projects.map((p) => [p.id, p.rankAt ?? null]));
-    for (const t of tasks) {
+    const ranks = new Map<string, number | null>(
+      [...projectByKey].map(([key, p]) => [key, p.rankAt ?? null]),
+    );
+    for (const t of listedTasks) {
       const rank = ranks.get(t.projectId);
       if (rank == null || t.rankAt > rank) ranks.set(t.projectId, t.rankAt);
     }
     return ranks;
-  }, [projects, tasks]);
+  }, [projectByKey, listedTasks]);
 
   const projectGroups = useMemo(() => {
     // A project with nothing in it is still worth a header — until it has a
     // task it has no other way onto the screen — but not while a filter is
     // running: it can never match one, so it would only be a row of noise
     // between the rows that did.
-    const empties = filter.trim() ? [] : projects.map((p) => p.id);
+    const empties = filter.trim() ? [] : [...projectByKey.keys()];
     return groupByProject(visible, projectNames, empties, projectRanks);
-  }, [visible, projects, projectRanks, projectNames, filter]);
+  }, [visible, projectByKey, projectRanks, projectNames, filter]);
 
   // The rows in the order the list draws them, which is what a reorder is
   // measured on (TASK-146, `reorder-guard.ts`): a group header moving or
@@ -838,9 +885,15 @@ export function useTaskSidebar({
       // own, or a row would be washed twice over.
       const cue = reorder.cues.get(`group:${group.id}`);
       const byId = cue ? plainById : rowById;
+      const project = projectByKey.get(group.id);
+      // A group whose project has gone still has tasks, and they say where.
+      const machine = project ? project.machine : group.tasks[0]?.machine;
       return {
       id: group.id,
       name: group.name,
+      ...(federated
+        ? { machine: machineLabel(machine), offline: machine !== undefined && offline.has(machine) }
+        : {}),
       className: cue ? flashClass(cue.seq) : undefined,
       open: !closedGroups[group.id],
       count: group.tasks.length,
@@ -852,18 +905,26 @@ export function useTaskSidebar({
       // Only for a project that is really one. `groupByProject` also emits a
       // group for tasks whose project has gone, and there is nothing behind
       // that header to configure or delete.
-      actions: projectById.get(group.id) ? (
-        <ProjectActions
-          project={projectById.get(group.id)!}
-          onSave={(name, path, settings) => handleSaveProject(group.id, name, path, settings)}
-          onDelete={handleDeleteProject}
-          deletable={group.id !== "general"}
-          onNewTask={() => onNewTask({ projectId: group.id })}
-        />
+      actions: project ? (
+        project.machine === undefined ? (
+          <ProjectActions
+            project={project}
+            onSave={(name, path, settings) => handleSaveProject(project.id, name, path, settings)}
+            onDelete={handleDeleteProject}
+            deletable={project.id !== "general"}
+            onNewTask={() => onNewTask({ projectId: project.id })}
+          />
+        ) : (
+          <ProjectActions
+            project={project}
+            onDelete={(id) => handleDeleteProject(id, project.machine)}
+            deletable={project.id !== "general"}
+          />
+        )
       ) : undefined,
       };
     });
-  }, [rows, cuedRows, reorder.cues, projectGroups, closedGroups, projectById, handleSaveProject, handleDeleteProject, onNewTask]);
+  }, [rows, cuedRows, reorder.cues, projectGroups, closedGroups, projectByKey, handleSaveProject, handleDeleteProject, onNewTask, federated, self, offline]);
 
   const headerActions: ReactNode = <NewProjectButton onCreate={createProject} />;
 
@@ -873,12 +934,14 @@ export function useTaskSidebar({
   const unclaimedCards = useMemo(
     () =>
       unclaimed.map((worktree) => ({
+        // A peer's carries its `machine` through, and the band names it; this
+        // machine's paths are drawn as they always were.
         ...worktree,
         actions: (
           <UnclaimedActions
             path={worktree.path}
             branch={worktree.branch}
-            onDelete={handleDeleteUnclaimed}
+            onDelete={(path) => handleDeleteUnclaimed(path, worktree.machine)}
           />
         ),
       })),

@@ -14,10 +14,27 @@ import { invalidationsFor } from "./change-invalidation";
 import { queryClient } from "./query-client";
 import { taskKeys } from "./query-keys";
 import { playNotificationSound } from "./hooks/use-notification-sound";
-import { usePty } from "./PtyContext";
+import { usePtyHub } from "./PtyContext";
 import { retainLayouts } from "./layout-store";
 import { projectRoot, rootId } from "./repo-root";
-import { byRecency } from "./task-list";
+import { apiBase, machineOfProject, machineOfTask, setMachineIds } from "./machines";
+import {
+  EMPTY_SLICE,
+  applyActivityStamps,
+  applySnapshot,
+  applyTaskDelta,
+  machineIds,
+  mergeSlices,
+  peerStates,
+  seedTask,
+  stamp,
+  type MachineKey,
+  type MachineProject,
+  type MachineSlice,
+  type MachineTask,
+  type MachineUnclaimed,
+  type PeerState,
+} from "./machine-slices";
 import { retainTaskViewStates } from "./view-state-store";
 import { ignoredEntriesOf } from "./utils/ignored-files";
 import { generateUUID } from "./utils/uuid";
@@ -28,14 +45,16 @@ import type { TaskState } from "./components/v2/StatusDot";
 import type {
   ArchivePreview,
   ArchiveResponse,
+  ClientMessage,
   DeleteResponse,
-  ProjectInfo,
   ProjectSettings,
+  ServerMessage,
   TaskInfo,
   UnarchivePreview,
   UnarchiveResponse,
-  UnclaimedInfo,
 } from "../lib/xtmux/types";
+
+export type { MachineProject, MachineTask, MachineUnclaimed, PeerState } from "./machine-slices";
 
 /**
  * The task store (§7.4): the list, the projects, and per-task liveness, fed by
@@ -96,26 +115,45 @@ export interface ResumeTaskOptions {
 }
 
 export interface TaskContextValue {
-  tasks: TaskInfo[];
-  projects: ProjectInfo[];
+  /** Every machine's tasks (TASK-159.4), a peer's stamped with its `machine`.
+   * With no peers, exactly this daemon's list. */
+  tasks: MachineTask[];
+  /** Every machine's projects, stamped the same way. Not unique by id: each
+   * daemon has its own `general`. */
+  projects: MachineProject[];
   /** Checkouts on disk that no task accounts for (§5.6), from the boot sweep.
    *
    * Empty until the server has said otherwise, and it says nothing until the
    * sweep has finished — so "we have not looked yet" and "there are none" are
    * one value here on purpose. They render identically: an absent section. */
-  unclaimed: UnclaimedInfo[];
+  unclaimed: MachineUnclaimed[];
   /** False before the first snapshot and again after a drop, so the UI can
    * tell "no tasks" from "not told yet" — they look identical and mean
-   * opposite things. */
+   * opposite things. This daemon's only: nothing waits on a peer. */
   loaded: boolean;
   /** The daemon's home directory, so a path can be written the way a shell
    * writes it. Empty until a snapshot has said otherwise — `tildePath` treats
    * that as "do not abbreviate" rather than as a prefix matching everything. */
   home: string;
+  /** The same for any machine: a peer task's paths are under the peer's home. */
+  homeOf: (machine?: string) => string;
+  /** This daemon's name, as `/api/machines` gives it; empty until then. */
+  self: string;
+  /** The other machines and their state. Empty with no peers configured, and
+   * then nothing about machines is drawn anywhere. */
+  peers: PeerState[];
+  /**
+   * Whether a task this store does not know may still turn up: this daemon's
+   * list has landed, but the machine list or a peer's has not, and the peer is
+   * not yet known to be unreachable. A deep link to a peer's task waits this
+   * out rather than bouncing, and draws no panes until it knows where to send
+   * their requests.
+   */
+  taskPending: (id: string) => boolean;
   isConnected: boolean;
   /** Debounced liveness per task id, straight from the socket's `activity`. */
   activity: Record<string, boolean>;
-  taskById: (id: string) => TaskInfo | undefined;
+  taskById: (id: string) => MachineTask | undefined;
   /** `request` reports the failure as a toast unless the caller passes
    * `{ inline: true }` to say it is showing the message itself. */
   createTask: (
@@ -142,8 +180,12 @@ export interface TaskContextValue {
    * only thing that can be done with one, and the one deletion the boot sweep
    * refuses to make on its own because the work in there is unrecoverable
    * (§5.6). The path identifies it; the server takes it only if it is a path
-   * the server itself is currently offering. */
-  deleteUnclaimedWorktree: (path: string) => Promise<TaskResult<{ deleted: boolean }>>;
+   * the server itself is currently offering — on `machine`, since paths are
+   * only unique per machine. */
+  deleteUnclaimedWorktree: (
+    path: string,
+    machine?: string,
+  ) => Promise<TaskResult<{ deleted: boolean }>>;
   /**
    * The archived rows, and empty until something asks for them.
    *
@@ -154,10 +196,13 @@ export interface TaskContextValue {
    * to resume. Two lists is the cheap way to keep "openable" and "listable"
    * from being the same question.
    */
-  archivedTasks: TaskInfo[];
+  archivedTasks: MachineTask[];
   /** Fetch them. Called when the sidebar's archived toggle goes on, and again
    * by `archiveTask` once anything has ever asked — the `tasks` broadcast does
-   * not carry archived rows, so nothing else can correct this list. */
+   * not carry archived rows, so nothing else can correct this list.
+   *
+   * From every machine that is online; the result is this daemon's, since a
+   * peer that cannot answer is already shown as offline. */
   loadArchivedTasks: () => Promise<TaskResult<TaskInfo[]>>;
   /** What archiving would cost, for the confirmation to state (§5.6). Always
    * `inline`: the dialog is the only place this can be shown, and a toast
@@ -203,14 +248,18 @@ export interface TaskContextValue {
     initialPath: string,
     settings?: Partial<ProjectSettings>,
   ) => string;
-  /** `settings` is a patch — an absent field keeps what the project has. */
+  /** `settings` is a patch — an absent field keeps what the project has.
+   * This machine's projects only: the dialog browses this machine's disk for
+   * the path (a peer's waits on TASK-159.5). */
   updateProject: (
     id: string,
     name: string,
     initialPath: string,
     settings?: Partial<ProjectSettings>,
   ) => void;
-  deleteProject: (id: string) => void;
+  /** `machine` is the project's own stamp: a project id alone does not say
+   * which machine it is on, since every daemon has a `general`. */
+  deleteProject: (id: string, machine?: string) => void;
 }
 
 const TaskContext = createContext<TaskContextValue | null>(null);
@@ -368,26 +417,86 @@ async function request<T>(
   return { ok: true, value: (await response.json()) as T };
 }
 
+/** A task's routes, on whichever machine holds it. */
+const taskUrl = (id: string, rest = "") => `${apiBase(machineOfTask(id))}/tasks/${id}${rest}`;
+
 export function TaskProvider({ children }: { children: ReactNode }) {
-  const { subscribe, send, isConnected } = usePty();
-  const [tasks, setTasks] = useState<TaskInfo[]>([]);
-  const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const [unclaimed, setUnclaimed] = useState<UnclaimedInfo[]>([]);
-  const [home, setHome] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const hub = usePtyHub();
+  // Read from the socket callbacks, which are bound once per machine list.
+  const hubRef = useRef(hub);
+  hubRef.current = hub;
+  const order = hub.keys;
+  const orderRef = useRef(order);
+  orderRef.current = order;
+  const isConnected = hub.get(undefined).isConnected;
+
+  /**
+   * One slice per machine, local under `undefined` (`machine-slices.ts`). Each
+   * socket's frames update its own machine's slice, so a peer dropping or
+   * re-sending its list leaves every other machine's rows as they were.
+   */
+  const [slices, setSlices] = useState<ReadonlyMap<MachineKey, MachineSlice>>(
+    () => new Map([[undefined, EMPTY_SLICE]]),
+  );
+  const slicesRef = useRef(slices);
+  slicesRef.current = slices;
+  const updateSlice = useCallback(
+    (machine: MachineKey, fn: (slice: MachineSlice) => MachineSlice) =>
+      setSlices((prev) => {
+        const current = prev.get(machine) ?? EMPTY_SLICE;
+        const next = fn(current);
+        return next === current ? prev : new Map(prev).set(machine, next);
+      }),
+    [],
+  );
+  const updateTasks = useCallback(
+    (machine: MachineKey, fn: (tasks: MachineTask[]) => MachineTask[]) =>
+      updateSlice(machine, (slice) => {
+        const tasks = fn(slice.tasks);
+        return tasks === slice.tasks ? slice : { ...slice, tasks };
+      }),
+    [updateSlice],
+  );
+
+  const merged = useMemo(() => mergeSlices(order, slices), [order, slices]);
+  const { tasks, projects, unclaimed, archived: archivedTasks } = merged;
+  const local = slices.get(undefined) ?? EMPTY_SLICE;
+  const loaded = local.loaded;
+  const home = local.home;
+
+  // Rewritten in render, not in an effect: the panes a render mounts fetch
+  // from their own effects, which run before this provider's, and a peer
+  // task's first request has to know where to go. Derived from state alone,
+  // so writing it twice is writing the same thing.
+  const ids = useMemo(() => machineIds(order, slices), [order, slices]);
+  setMachineIds(ids.tasks, ids.projects);
+
+  const peerNames = hub.machines?.peers;
+  // Kept by value, so a task delta — which is a new slice map — does not hand
+  // the sidebar a new `peers` array to re-render over.
+  const peerSignature = JSON.stringify(peerStates(peerNames ?? [], slices));
+  const peers = useMemo<PeerState[]>(() => JSON.parse(peerSignature), [peerSignature]);
+  const machinesKnown = hub.machines !== null;
+  // Every list that could ever arrive has: the machine list is known and each
+  // peer has either answered or failed. What a stored-layout sweep and a
+  // missing-task bounce both have to wait for.
+  const settled = loaded && machinesKnown && peers.every((p) => p.settled);
+  // Stricter: a peer that has never answered this session leaves its tasks'
+  // stored layouts unaccounted for, and sweeping then would delete them.
+  const sweepable = loaded && machinesKnown && peers.every((p) => slices.get(p.name)?.everLoaded);
+
   const [activity, setActivity] = useState<Record<string, boolean>>({});
-  const tasksRef = useRef<TaskInfo[]>([]);
+  const tasksRef = useRef<MachineTask[]>([]);
   tasksRef.current = tasks;
-  const [archivedTasks, setArchivedTasks] = useState<TaskInfo[]>([]);
   /** Whether anything has ever asked for the archived list. `archivedTasks`
    * being empty cannot answer that — an account with nothing archived looks
    * identical — and the difference decides whether archiving a task has to go
    * and refetch. */
   const archivedAskedRef = useRef(false);
-  // Whether the snapshot has already been asked for on the connection that is
-  // open now. Two things ask — the socket's own `onConnect` and the mount
-  // effect below — and exactly one of them should get to.
-  const askedRef = useRef(false);
+  // The machines whose snapshot has already been asked for on the connection
+  // open now. Two things ask — the socket's own `onConnect` and the effect
+  // below — and exactly one of them should get to.
+  const askedRef = useRef(new Set<MachineKey>());
   /**
    * Which task the shell is showing (§7.3), written by `TaskShell`.
    *
@@ -402,191 +511,131 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     viewedTaskIdRef.current = id;
   }, []);
 
-  useEffect(
-    () =>
-      subscribe({
-        onMessage: (message) => {
-          // Machine load (TASK-149), handed straight to its own store: it
-          // arrives every two seconds, and nothing in this provider's state
-          // should re-render for it.
-          if (message.type === "loadHistory") {
-            systemLoad.replace(message);
-            return;
-          }
-          if (message.type === "load") {
-            systemLoad.append(message);
-            return;
-          }
+  useEffect(() => {
+    const sendTo = (machine: MachineKey, message: ClientMessage) =>
+      hubRef.current.get(machine).send(message);
 
-          if (message.type === "tasks") {
-            setTasks(message.list);
-            setProjects(message.projects ?? []);
-            // Absent is not empty. The field rides the snapshot, so a snapshot
-            // sent before the boot sweep finished carries none — and answering
-            // that by clearing a list we have already been given would blank
-            // the section every time anything else about the tasks changed.
-            // The server states the list when it has one; until then, keep.
-            if (message.unclaimed) setUnclaimed(message.unclaimed);
-            // Absent is not empty here either, and for a blunter reason: an
-            // older daemon does not send it, and writing "" over a home we
-            // already have would un-abbreviate every path on screen.
-            if (message.home) setHome(message.home);
-            setLoaded(true);
-            return;
-          }
+    const onMessage = (machine: MachineKey, message: ServerMessage) => {
+      // Machine load (TASK-149), handed straight to its own store: it arrives
+      // every two seconds, and nothing in this provider's state should
+      // re-render for it. This machine's only — the meter is about the box
+      // the page is served from, and a peer's would overwrite it.
+      if (message.type === "loadHistory") {
+        if (machine === undefined) systemLoad.replace(message);
+        return;
+      }
+      if (message.type === "load") {
+        if (machine === undefined) systemLoad.append(message);
+        return;
+      }
 
-          if (message.type === "task") {
-            // Upsert, not replace. A delta can arrive for a task this list does
-            // not carry yet — the row a create is still resolving — and
-            // dropping it would lose the server's resolved title and ptyId.
-            //
-            // With one exception, and it is the delta's own word for it. This
-            // list mirrors `listTasks`, which is live and suspended rows; an
-            // archived one belongs to `archivedTasks`, which is fetched. A
-            // task's last moments emit deltas from several places at once —
-            // the suspend, the eviction, a PTY's exit callback — and any of
-            // them landing after the archive's snapshot would insert the row
-            // straight back into the sidebar, as a second copy of a task now
-            // also in the archived list. So an archived delta removes rather
-            // than upserts: it is the server saying this row has left.
-            //
-            // And re-sorted after, because the upsert writes the row back at
-            // the index it already had. The list is the server's
-            // `rank_at DESC`, but that order only arrives with a full
-            // snapshot — between snapshots this delta and the `activity` stamp
-            // below are the only carriers of recency, so a task that has been
-            // busy for an hour would sit wherever it was when the last create
-            // happened (TASK-101). The copy this updater has already made means
-            // a new array either way; what keeps the sidebar still is that
-            // `byRecency` moves a row only when its rank actually changed, and
-            // every row it does not move is the same object it was — so a delta
-            // about one task's state re-renders that row and nothing shuffles
-            // under the pointer.
-            setTasks((prev) => {
-              const i = prev.findIndex((t) => t.id === message.task.id);
-              if (message.task.lifecycle === "archived") {
-                return i === -1 ? prev : prev.filter((t) => t.id !== message.task.id);
-              }
-              if (i === -1) return byRecency([...prev, message.task]);
-              const next = [...prev];
-              next[i] = message.task;
-              return byRecency(next);
-            });
-            return;
-          }
+      if (message.type === "tasks") {
+        // Asked for, whichever ask it answers, so the connected effect below
+        // does not ask again when a peer's arrival marks it connected.
+        askedRef.current.add(machine);
+        updateSlice(machine, (slice) => applySnapshot(slice, message, machine));
+        return;
+      }
 
-          if (message.type === "activity") {
-            setActivity((prev) => ({ ...prev, [message.taskId]: message.active }));
-            // Either edge carries the stamps the server just wrote — no row
-            // comes with them, so this is the only chance to update the task
-            // before the next snapshot. `at` is the age stamp and is on every
-            // edge; `rankAt` is there only when the task woke after a real
-            // quiet gap and should move up the list (TASK-116). Keeping a
-            // busy task where it is is what stops busy tasks racing each other
-            // for the top.
-            //
-            // The age is applied only where it can matter, since every write
-            // here is a new array and row: on the falling edge, which is when
-            // output stopped and so what the age column means, and alongside a
-            // rank move. A rising edge that moves nothing is left alone — its
-            // stamp is only 300ms stale by the time the next falling edge
-            // lands with a fresher one. Both stamps are absent from an older
-            // daemon, and a stamp no newer than the row's is a frame that lost
-            // a race with a snapshot — in either case the row is left alone
-            // and keeps its identity.
-            const { taskId, active, at, rankAt } = message;
-            if (at !== undefined || rankAt !== undefined) {
-              setTasks((prev) => {
-                const i = prev.findIndex((t) => t.id === taskId);
-                if (i === -1) return prev;
-                const row = prev[i]!;
-                const rank = rankAt !== undefined && rankAt > row.rankAt;
-                const age = (!active || rank) && at !== undefined && at > row.lastActiveAt;
-                if (!age && !rank) return prev;
-                const next = [...prev];
-                next[i] = {
-                  ...row,
-                  ...(age ? { lastActiveAt: at } : {}),
-                  ...(rank ? { rankAt } : {}),
-                };
-                return byRecency(next);
-              });
-            }
-            return;
-          }
+      if (message.type === "task") {
+        updateTasks(machine, (prev) => applyTaskDelta(prev, message.task, machine));
+        return;
+      }
 
-          if (message.type === "notification") {
-            const { taskId } = message;
-            // Already being looked at, and the user is here: `AgentPane` is
-            // showing whatever provoked this, so ringing would be telling them
-            // about something on their screen.
-            if (taskId === viewedTaskIdRef.current && document.hasFocus()) {
-              send({ type: "acknowledge", taskId });
-            } else {
-              playNotificationSound();
-            }
-            // Separate test, not an `else`: a notification for the viewed task
-            // raised while the window is in the background is still one the
-            // user cannot see, and the desktop is the only place left to put
-            // it. The sound above stays suppressed for it either way.
-            if (!document.hasFocus()) {
-              const task = tasksRef.current.find((t) => t.id === taskId);
-              fireWebNotification(
-                message.title,
-                message.body,
-                `codetoaster-${taskId}`,
-                // The projected label and the stable name, which read as
-                // "Implementing the latch — codetoaster · main". Projected over
-                // the whole list, because a title several tasks share is no
-                // help in a notification either (naming.ts).
-                taskDisplayNames(tasksRef.current).get(taskId),
-                task?.title,
-              );
-            }
-            return;
-          }
+      if (message.type === "activity") {
+        setActivity((prev) => ({ ...prev, [message.taskId]: message.active }));
+        // Either edge carries the stamps the server just wrote — no row comes
+        // with them, so this is the only chance to update the task before the
+        // next snapshot. Keeping a busy task where it is is what stops busy
+        // tasks racing each other for the top.
+        updateTasks(machine, (prev) => applyActivityStamps(prev, message));
+        return;
+      }
 
-          // The task's checkout moved under whatever is showing it (TASK-103).
-          // The server said what changed; `invalidationsFor` decides what that
-          // makes stale, and `invalidateQueries`' default `refetchType:
-          // "active"` means only mounted views actually refetch.
-          //
-          // A task with no worktree runs in its project's own directory, which
-          // is the tree the composer's Explorer browses under the project root
-          // (TASK-106) — so that root's caches are stale too.
-          if (message.type === "changed") {
-            const task = tasksRef.current.find((t) => t.id === message.taskId);
-            const extra =
-              task && task.worktreePath === null ? [rootId(projectRoot(task.projectId))] : [];
-            // What each root's file listing already holds, for a frame naming
-            // ignored paths (TASK-130): a build writing under a listed `dist`
-            // has nothing to tell the listing.
-            const listedIgnored = (id: string) =>
-              ignoredEntriesOf(queryClient.getQueryData<FilesResponse>(taskKeys.files(id)));
-            const roots = [message.taskId, ...extra];
-            const keys = invalidationsFor(message, roots, listedIgnored);
-            for (const queryKey of keys) {
-              void queryClient.invalidateQueries({ queryKey });
-            }
-            // And the rows showing those paths flash (TASK-136). An overflow
-            // (`files: null`) names nothing: a checkout or an install moved
-            // everything, and lighting every row says nothing about where.
-            for (const id of roots) {
-              changePulses.record(id, message.files ?? [], message.ignored ?? []);
-            }
-            return;
-          }
+      if (message.type === "notification") {
+        const { taskId } = message;
+        // Already being looked at, and the user is here: `AgentPane` is
+        // showing whatever provoked this, so ringing would be telling them
+        // about something on their screen.
+        if (taskId === viewedTaskIdRef.current && document.hasFocus()) {
+          sendTo(machine, { type: "acknowledge", taskId });
+        } else {
+          playNotificationSound();
+        }
+        // Separate test, not an `else`: a notification for the viewed task
+        // raised while the window is in the background is still one the user
+        // cannot see, and the desktop is the only place left to put it. The
+        // sound above stays suppressed for it either way.
+        if (!document.hasFocus()) {
+          const task = tasksRef.current.find((t) => t.id === taskId);
+          fireWebNotification(
+            message.title,
+            message.body,
+            `codetoaster-${taskId}`,
+            // The projected label and the stable name, which read as
+            // "Implementing the latch — codetoaster · main". Projected over
+            // the whole list, because a title several tasks share is no help
+            // in a notification either (naming.ts).
+            taskDisplayNames(tasksRef.current).get(taskId),
+            task?.title,
+          );
+        }
+        return;
+      }
 
-          // Only the client-wide ones get here: an error the server could
-          // address to a PTY goes to that terminal's grid instead (§7.4). This
-          // is bad JSON, an unknown message type, a task or project that is
-          // gone — nothing a terminal could sensibly display, and there may be
-          // several on screen anyway.
-          if (message.type === "error") {
-            console.error("Socket error:", message.message);
-            toast.error("The server refused a request", { description: message.message });
-          }
-        },
+      // The task's checkout moved under whatever is showing it (TASK-103).
+      // The server said what changed; `invalidationsFor` decides what that
+      // makes stale, and `invalidateQueries`' default `refetchType: "active"`
+      // means only mounted views actually refetch.
+      //
+      // A task with no worktree runs in its project's own directory, which is
+      // the tree the composer's Explorer browses under the project root
+      // (TASK-106) — so that root's caches are stale too. Only for this
+      // machine's tasks: a project root names a local project (a peer's
+      // `general` and ours share an id), so a peer's change would otherwise
+      // flash a tree it has nothing to do with.
+      if (message.type === "changed") {
+        const task = tasksRef.current.find((t) => t.id === message.taskId);
+        const extra =
+          task && task.machine === undefined && task.worktreePath === null
+            ? [rootId(projectRoot(task.projectId))]
+            : [];
+        // What each root's file listing already holds, for a frame naming
+        // ignored paths (TASK-130): a build writing under a listed `dist`
+        // has nothing to tell the listing.
+        const listedIgnored = (id: string) =>
+          ignoredEntriesOf(queryClient.getQueryData<FilesResponse>(taskKeys.files(id)));
+        const roots = [message.taskId, ...extra];
+        const keys = invalidationsFor(message, roots, listedIgnored);
+        for (const queryKey of keys) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+        // And the rows showing those paths flash (TASK-136). An overflow
+        // (`files: null`) names nothing: a checkout or an install moved
+        // everything, and lighting every row says nothing about where.
+        for (const id of roots) {
+          changePulses.record(id, message.files ?? [], message.ignored ?? []);
+        }
+        return;
+      }
+
+      // Only the client-wide ones get here: an error the server could address
+      // to a PTY goes to that terminal's grid instead (§7.4). This is bad
+      // JSON, an unknown message type, a task or project that is gone —
+      // nothing a terminal could sensibly display, and there may be several on
+      // screen anyway.
+      if (message.type === "error") {
+        console.error("Socket error:", machine ?? "", message.message);
+        toast.error(
+          machine === undefined ? "The server refused a request" : `${machine} refused a request`,
+          { description: message.message },
+        );
+      }
+    };
+
+    const unsubscribes = order.map((machine) =>
+      hubRef.current.get(machine).subscribe({
+        onMessage: (message) => onMessage(machine, message),
         onConnect: () => {
           // The server sends the snapshot only when asked. v1 asked from
           // `handleTerminalReady`, which meant the list arrived because a
@@ -594,35 +643,60 @@ export function TaskProvider({ children }: { children: ReactNode }) {
           // one. Asking here is the store's own business, and it is also what
           // makes a reconnect recover: the ptyIds we are holding stopped being
           // true the moment the socket dropped.
-          askedRef.current = true;
-          send({ type: "list" });
+          askedRef.current.add(machine);
+          sendTo(machine, { type: "list" });
         },
         onDisconnect: () => {
           // The list we hold is from before the drop, and a reconnect is
           // exactly when its ptyIds stop being true. Saying "not loaded" is
           // what stops the UI acting on it until the fresh snapshot lands.
-          askedRef.current = false;
-          setLoaded(false);
-          systemLoad.reset();
+          //
+          // The rows themselves stay. For this machine that is what it always
+          // did; for a peer it is what lets the sidebar show its tasks as
+          // offline rather than have them vanish.
+          askedRef.current.delete(machine);
+          updateSlice(machine, (slice) =>
+            slice.loaded || !slice.dropped ? { ...slice, loaded: false, dropped: true } : slice,
+          );
+          if (machine === undefined) systemLoad.reset();
         },
       }),
-    [subscribe, send],
-  );
+    );
+    // A peer counts as connected only once its snapshot lands, so the effect
+    // below cannot catch one whose socket opened before this subscribed (a
+    // remount of this provider): nothing would ever ask it for the list it
+    // waits on. Asked here instead; `send` drops it on a socket not open yet,
+    // whose `onConnect` asks in its turn. Not latched, since this cannot tell
+    // whether it went; the snapshot latches it. One already marked connected
+    // is the effect below's to ask.
+    for (const machine of order) {
+      if (machine === undefined || askedRef.current.has(machine)) continue;
+      if (!hubRef.current.get(machine).isConnected) sendTo(machine, { type: "list" });
+    }
+    return () => {
+      for (const unsubscribe of unsubscribes) unsubscribe();
+    };
+  }, [order, updateSlice, updateTasks]);
 
-  // The socket may already be open when this mounts — a remount inside a live
-  // page, or React running effects in an order that puts the connection first.
-  // `onConnect` only ever fires on a transition, so without this the store
-  // would sit empty until the next reconnect.
+  // A socket may already be open when this mounts — a remount inside a live
+  // page, React running effects in an order that puts the connection first, or
+  // a peer whose socket the hub opened before this subscribed. `onConnect`
+  // only ever fires on a transition, so without this the store would sit
+  // empty until the next reconnect.
   //
-  // Latched against `onConnect`, which runs in the socket's open handler and so
-  // has already fired by the time this effect sees `isConnected` go true.
-  // Without the latch every connect asks twice, and each ask costs a full task
-  // snapshot serialized and sent to this client.
+  // Latched against `onConnect`, which runs in the socket's open handler and
+  // so has already fired by the time this effect sees the machine connected.
+  // Without the latch every connect asks twice, and each ask costs a full
+  // task snapshot serialized and sent to this client.
+  const connectedSignature = order.map((m) => (hub.get(m).isConnected ? "1" : "0")).join("");
   useEffect(() => {
-    if (!isConnected || askedRef.current) return;
-    askedRef.current = true;
-    send({ type: "list" });
-  }, [isConnected, send]);
+    for (const machine of orderRef.current) {
+      const pty = hubRef.current.get(machine);
+      if (!pty.isConnected || askedRef.current.has(machine)) continue;
+      askedRef.current.add(machine);
+      pty.send({ type: "list" });
+    }
+  }, [connectedSignature]);
 
   // What this client is still allowed to keep on disk.
   //
@@ -630,10 +704,11 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // a task removed here — archived, deleted, or closed from another client —
   // otherwise leaves its layout and its view state in `localStorage` for good.
   //
-  // Guarded on `loaded` for the reason the store keeps that flag at all: before
-  // the first snapshot, and after a drop, "no tasks" and "not told yet" look
-  // identical — and sweeping against a list we have not been given would wipe
-  // every layout on the page.
+  // Guarded for the reason the store keeps `loaded` at all: before the first
+  // snapshot, and after a drop, "no tasks" and "not told yet" look identical —
+  // and sweeping against a list we have not been given would wipe every layout
+  // on the page. With peers that is every machine's list: one that has not
+  // answered this session would have its tasks' layouts swept as strangers.
   //
   // The composer's project roots (`project:<id>`, TASK-106) keep a layout and
   // view state too — the tabs opened from a project's Explorer while a prompt
@@ -642,50 +717,55 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // ride the same snapshot that sets `loaded`, so they are never "not told
   // yet" while the tasks are known.
   useEffect(() => {
-    if (!loaded) return;
+    if (!sweepable) return;
     const ids = new Set(tasks.map((t) => t.id));
     for (const p of projects) ids.add(rootId(projectRoot(p.id)));
     retainTaskViewStates(ids);
     retainLayouts(ids);
     changePulses.retain(ids);
-  }, [tasks, projects, loaded]);
+  }, [tasks, projects, sweepable]);
 
-  const createTask = useCallback(async (options: CreateTaskOptions = {}, reporting?: RequestOptions) => {
-    const result = await request<TaskInfo>(
-      "/api/tasks",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(options),
-      },
-      "Could not start the task",
-      reporting,
-    );
-    // Seeded from the answer, the same upsert the socket's `task` delta does.
-    // The two are separate transports racing each other, and a caller that
-    // navigates to what it just created — the composer does — would otherwise
-    // land on `/t/$slug` in the frame before the broadcast, where the route's
-    // missing-task guard reads "loaded, and no such task" and bounces it
-    // straight back to `/`, taking the typed prompt with it. The next
-    // broadcast overwrites this row either way.
-    //
-    // Sorted like every other delta, and for the same reason: a bare append
-    // puts the newest task at the *bottom* of a list ordered by recency, where
-    // it sits looking like the oldest thing on screen until the next snapshot
-    // arrives to move it (TASK-101).
-    if (result.ok) {
-      const created = result.value;
-      setTasks((prev) =>
-        prev.some((t) => t.id === created.id) ? prev : byRecency([...prev, created]),
+  const createTask = useCallback(
+    async (options: CreateTaskOptions = {}, reporting?: RequestOptions) => {
+      // On the project's machine. The composer offers only this machine's
+      // projects until it can target a machine (TASK-159.5), so today this is
+      // always local.
+      const machine = options.projectId ? machineOfProject(options.projectId) : undefined;
+      const result = await request<TaskInfo>(
+        `${apiBase(machine)}/tasks`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(options),
+        },
+        "Could not start the task",
+        reporting,
       );
-    }
-    return result;
-  }, []);
+      // Seeded from the answer, the same upsert the socket's `task` delta
+      // does. The two are separate transports racing each other, and a caller
+      // that navigates to what it just created — the composer does — would
+      // otherwise land on `/t/$slug` in the frame before the broadcast, where
+      // the route's missing-task guard reads "loaded, and no such task" and
+      // bounces it straight back to `/`, taking the typed prompt with it. The
+      // next broadcast overwrites this row either way.
+      //
+      // Sorted like every other delta, and for the same reason: a bare append
+      // puts the newest task at the *bottom* of a list ordered by recency,
+      // where it sits looking like the oldest thing on screen until the next
+      // snapshot arrives to move it (TASK-101).
+      if (result.ok) {
+        const created = result.value;
+        updateTasks(machine, (prev) => seedTask(prev, created, machine));
+      }
+      return result;
+    },
+    [updateTasks],
+  );
 
   const renameTask = useCallback(
     (id: string, title: string) =>
       request<TaskInfo>(
-        `/api/tasks/${id}`,
+        taskUrl(id),
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -698,14 +778,14 @@ export function TaskProvider({ children }: { children: ReactNode }) {
 
   const closeTask = useCallback(
     (id: string) =>
-      request<TaskInfo>(`/api/tasks/${id}/close`, { method: "POST" }, "Could not close the task"),
+      request<TaskInfo>(taskUrl(id, "/close"), { method: "POST" }, "Could not close the task"),
     [],
   );
 
   const resumeTask = useCallback(
     (id: string, options: ResumeTaskOptions = {}, reporting?: RequestOptions) =>
       request<TaskInfo>(
-        `/api/tasks/${id}/resume`,
+        taskUrl(id, "/resume"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -720,7 +800,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   const resolveWip = useCallback(
     (id: string, action: "apply" | "discard") =>
       request<{ done: boolean; task: TaskInfo }>(
-        `/api/tasks/${id}/wip`,
+        taskUrl(id, "/wip"),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -741,9 +821,9 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // — which, for the one control in the app that destroys uncommitted work, is
   // the wrong direction to be wrong in.
   const deleteUnclaimedWorktree = useCallback(
-    (path: string) =>
+    (path: string, machine?: string) =>
       request<{ deleted: boolean }>(
-        "/api/worktrees/unclaimed",
+        `${apiBase(machine)}/worktrees/unclaimed`,
         {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
@@ -755,23 +835,61 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   );
 
   const loadArchivedTasks = useCallback(async () => {
-    const result = await request<TaskInfo[]>(
-      "/api/tasks?lifecycle=archived",
-      { method: "GET" },
-      "Could not load the archived tasks",
+    // Peers that are online now; an offline one keeps the rows it last gave.
+    const online = orderRef.current.filter(
+      (m): m is string => m !== undefined && !!slicesRef.current.get(m)?.loaded,
     );
+    const [result, ...peerResults] = await Promise.all([
+      request<TaskInfo[]>(
+        "/api/tasks?lifecycle=archived",
+        { method: "GET" },
+        "Could not load the archived tasks",
+      ),
+      // Not toasted: a peer that fails here is about to be shown offline,
+      // which says it better.
+      ...online.map((machine) =>
+        request<TaskInfo[]>(
+          `${apiBase(machine)}/tasks?lifecycle=archived`,
+          { method: "GET" },
+          "",
+          { inline: true },
+        ),
+      ),
+    ]);
     // Latched before the guard below, not after: a failed fetch still means
     // something asked, and the alternative is an archive that quietly stops
     // refetching because the one load that ran happened to fail.
     archivedAskedRef.current = true;
-    if (result.ok) setArchivedTasks(result.value);
-    return result;
-  }, []);
+    const answers: Array<[MachineKey, TaskResult<TaskInfo[]>]> = [
+      [undefined, result!],
+      ...online.map((m, i): [MachineKey, TaskResult<TaskInfo[]>] => [m, peerResults[i]!]),
+    ];
+    for (const [machine, answer] of answers) {
+      if (!answer.ok) continue;
+      const rows = answer.value.map((t) => stamp(t, machine));
+      updateSlice(machine, (slice) => ({ ...slice, archived: rows }));
+    }
+    return result!;
+  }, [updateSlice]);
+
+  // A peer that comes online after the list was asked for — the toggle was
+  // already on at load, or it came back from a drop — has not been asked, so
+  // ask again. Only once something has wanted the list, and only on a peer
+  // joining: one leaving keeps the rows it last gave.
+  const onlinePeers = peers.filter((p) => p.online).map((p) => p.name);
+  const onlineRef = useRef<ReadonlySet<string>>(new Set());
+  const onlineSignature = onlinePeers.join("\0");
+  useEffect(() => {
+    const now = new Set(onlineSignature ? onlineSignature.split("\0") : []);
+    const joined = [...now].some((name) => !onlineRef.current.has(name));
+    onlineRef.current = now;
+    if (joined && archivedAskedRef.current) void loadArchivedTasks();
+  }, [onlineSignature, loadArchivedTasks]);
 
   const archivePreview = useCallback(
     (id: string) =>
       request<ArchivePreview>(
-        `/api/tasks/${id}/archive`,
+        taskUrl(id, "/archive"),
         { method: "GET" },
         "Could not check what archiving would remove",
         // The dialog is showing this, and it is the dialog's whole subject.
@@ -783,7 +901,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   const archiveTask = useCallback(
     async (id: string) => {
       const result = await request<ArchiveResponse>(
-        `/api/tasks/${id}/archive`,
+        taskUrl(id, "/archive"),
         { method: "POST" },
         "Could not archive the task",
       );
@@ -805,39 +923,56 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     [loadArchivedTasks],
   );
 
-  const deleteTaskForGood = useCallback(async (id: string) => {
-    const result = await request<DeleteResponse>(
-      `/api/tasks/${id}/delete`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // The route requires this, and requires it in the *request* rather
-        // than trusting that a dialog stood in front of it. Nothing here may
-        // default it: a caller that reached this by a replayed fetch or a
-        // shortcut nobody meant to press should not be able to spend a user's
-        // work.
-        body: JSON.stringify({ confirm: true }),
-      },
-      "Could not delete the task",
-    );
-    // Dropped locally, because no broadcast covers this list. Only on success:
-    // a row that vanished optimistically would come back if the delete failed,
-    // which for the one operation with no way back is the wrong direction to
-    // be wrong in.
-    if (result.ok) setArchivedTasks((prev) => prev.filter((t) => t.id !== id));
-    // Same exception as `archiveTask`, and here there was no preview at all to
-    // have warned them: the delete dialog asks about the task, and the branch
-    // it declines to remove is the one thing left over to report.
-    if (result.ok && result.value.branchKept) {
-      toast.success("Task deleted", { description: result.value.branchKept });
-    }
-    return result;
-  }, []);
+  const dropArchived = useCallback(
+    (id: string) =>
+      setSlices((prev) => {
+        let next: Map<MachineKey, MachineSlice> | null = null;
+        for (const [machine, slice] of prev) {
+          if (!slice.archived.some((t) => t.id === id)) continue;
+          next ??= new Map(prev);
+          next.set(machine, { ...slice, archived: slice.archived.filter((t) => t.id !== id) });
+        }
+        return next ?? prev;
+      }),
+    [],
+  );
+
+  const deleteTaskForGood = useCallback(
+    async (id: string) => {
+      const result = await request<DeleteResponse>(
+        taskUrl(id, "/delete"),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          // The route requires this, and requires it in the *request* rather
+          // than trusting that a dialog stood in front of it. Nothing here may
+          // default it: a caller that reached this by a replayed fetch or a
+          // shortcut nobody meant to press should not be able to spend a
+          // user's work.
+          body: JSON.stringify({ confirm: true }),
+        },
+        "Could not delete the task",
+      );
+      // Dropped locally, because no broadcast covers this list. Only on
+      // success: a row that vanished optimistically would come back if the
+      // delete failed, which for the one operation with no way back is the
+      // wrong direction to be wrong in.
+      if (result.ok) dropArchived(id);
+      // Same exception as `archiveTask`, and here there was no preview at all
+      // to have warned them: the delete dialog asks about the task, and the
+      // branch it declines to remove is the one thing left over to report.
+      if (result.ok && result.value.branchKept) {
+        toast.success("Task deleted", { description: result.value.branchKept });
+      }
+      return result;
+    },
+    [dropArchived],
+  );
 
   const unarchivePreview = useCallback(
     (id: string) =>
       request<UnarchivePreview>(
-        `/api/tasks/${id}/unarchive`,
+        taskUrl(id, "/unarchive"),
         { method: "GET" },
         "Could not check what unarchiving would restore",
         { inline: true },
@@ -845,36 +980,40 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const unarchiveTask = useCallback(async (id: string) => {
-    const result = await request<UnarchiveResponse>(
-      `/api/tasks/${id}/unarchive`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
-      "Could not unarchive the task",
-    );
-    if (result.ok) {
-      const restored = result.value.task;
-      // Seeded the way `createTask` seeds a row, and for its reason: the caller
-      // navigates to this task next, and the route's missing-task guard reads
-      // `tasks`. The broadcast that follows overwrites it either way.
-      setTasks((prev) =>
-        prev.some((t) => t.id === restored.id) ? prev : byRecency([...prev, restored]),
+  const unarchiveTask = useCallback(
+    async (id: string) => {
+      const machine = machineOfTask(id);
+      const result = await request<UnarchiveResponse>(
+        taskUrl(id, "/unarchive"),
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+        "Could not unarchive the task",
       );
-      // No broadcast covers this list, so the row leaves it here.
-      setArchivedTasks((prev) => prev.filter((t) => t.id !== id));
-    } else if (archivedAskedRef.current) {
-      // A failure is not proof the row is still archived: a restore git refused
-      // fails after the server has flipped it to suspended, and the broadcast
-      // has already put it in `tasks`. Refetched rather than guessed, so the
-      // row is not left in both lists offering an Unarchive that can only 409.
-      void loadArchivedTasks();
-    }
-    return result;
-  }, [loadArchivedTasks]);
+      if (result.ok) {
+        const restored = result.value.task;
+        // Seeded the way `createTask` seeds a row, and for its reason: the
+        // caller navigates to this task next, and the route's missing-task
+        // guard reads `tasks`. The broadcast that follows overwrites it either
+        // way.
+        updateTasks(machine, (prev) => seedTask(prev, restored, machine));
+        // No broadcast covers this list, so the row leaves it here.
+        dropArchived(id);
+      } else if (archivedAskedRef.current) {
+        // A failure is not proof the row is still archived: a restore git
+        // refused fails after the server has flipped it to suspended, and the
+        // broadcast has already put it in `tasks`. Refetched rather than
+        // guessed, so the row is not left in both lists offering an Unarchive
+        // that can only 409.
+        void loadArchivedTasks();
+      }
+      return result;
+    },
+    [loadArchivedTasks, updateTasks, dropArchived],
+  );
 
   const openShell = useCallback(
     (id: string) =>
       request<{ ptyId: string; task: TaskInfo }>(
-        `/api/tasks/${id}/shell`,
+        taskUrl(id, "/shell"),
         { method: "POST" },
         "Could not open a shell",
       ),
@@ -884,7 +1023,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   const closeShell = useCallback(
     (id: string, ptyId: string) =>
       request<{ task: TaskInfo }>(
-        `/api/tasks/${id}/shell/${ptyId}`,
+        taskUrl(id, `/shell/${ptyId}`),
         { method: "DELETE" },
         "Could not close the shell",
       ),
@@ -894,13 +1033,15 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // The id is the client's to mint: the socket has no reply channel, so a
   // server-assigned one would only come back with the next broadcast and the
   // caller could not tell which project in it was the one it just asked for.
+  //
+  // This machine's, until projects can be made on a chosen one (TASK-159.5).
   const createProject = useCallback(
     (name: string, initialPath: string, settings?: Partial<ProjectSettings>) => {
       const id = generateUUID();
-      send({ type: "createProject", id, name, initialPath, settings });
+      hubRef.current.get(undefined).send({ type: "createProject", id, name, initialPath, settings });
       return id;
     },
-    [send],
+    [],
   );
 
   /** Rename a project, move it, and set what it decides for its tasks.
@@ -911,16 +1052,28 @@ export function TaskProvider({ children }: { children: ReactNode }) {
    * whole list, the same as create and delete. */
   const updateProject = useCallback(
     (id: string, name: string, initialPath: string, settings?: Partial<ProjectSettings>) =>
-      send({ type: "updateProject", id, name, initialPath, settings }),
-    [send],
+      hubRef.current.get(undefined).send({ type: "updateProject", id, name, initialPath, settings }),
+    [],
   );
 
   const deleteProject = useCallback(
-    (id: string) => send({ type: "deleteProject", id }),
-    [send],
+    (id: string, machine?: string) => hubRef.current.get(machine).send({ type: "deleteProject", id }),
+    [],
   );
 
   const taskById = useCallback((id: string) => tasksRef.current.find((t) => t.id === id), []);
+
+  const homeOf = useCallback(
+    (machine?: string) => (slicesRef.current.get(machine) ?? EMPTY_SLICE).home,
+    [],
+  );
+
+  const taskPending = useCallback(
+    (id: string) => loaded && !settled && !tasksRef.current.some((t) => t.id === id),
+    [loaded, settled],
+  );
+
+  const self = hub.machines?.self ?? "";
 
   const value = useMemo<TaskContextValue>(
     () => ({
@@ -928,6 +1081,10 @@ export function TaskProvider({ children }: { children: ReactNode }) {
       projects,
       unclaimed,
       home,
+      homeOf,
+      self,
+      peers,
+      taskPending,
       loaded,
       isConnected,
       activity,
@@ -957,6 +1114,10 @@ export function TaskProvider({ children }: { children: ReactNode }) {
       projects,
       unclaimed,
       home,
+      homeOf,
+      self,
+      peers,
+      taskPending,
       loaded,
       isConnected,
       activity,

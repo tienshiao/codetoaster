@@ -113,3 +113,16 @@ test("a row with nothing to click is not a tab stop", () => {
   expect(live.tabIndex).toBe(0);
   expect(live.getAttribute("aria-disabled")).toBeNull();
 });
+
+// TASK-159.4. With peers every row names its machine, and one whose machine
+// has gone quiet says so and dims rather than leaving the list.
+test("a row names its machine, and says when that machine is offline", () => {
+  const { rerender } = render(<TaskRow title="Fix the parser" machine="box" />);
+  expect(screen.getByText("box")).toBeTruthy();
+  const row = screen.getByRole("option");
+  expect(row.className).toContain("text-sidebar-foreground");
+
+  rerender(<TaskRow title="Fix the parser" machine="box" offline />);
+  expect(screen.getByText("box · offline")).toBeTruthy();
+  expect(screen.getByRole("option").className).toContain("text-muted-foreground");
+});

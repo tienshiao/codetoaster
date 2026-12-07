@@ -1,5 +1,8 @@
 # Wiki Update Log
 
+## 2026-12-06
+* **Creation**: [Federation across machines](/modules/federation.md) for TASK-159: `peers.json` and the machine name, the `/api/m/<peer>/` proxy and what headers it drops, the `/terminal?machine=` tunnel and its close codes, one socket and router per machine with `MachineScope`, per-machine task slices, the non-unique `general` project id, offline peers, and the trust model left to TASK-160.
+
 ## 2026-12-04
 * **Creation**: [A throw from a timer ends the daemon, and a full disk throws](/gotchas/disk-full-kills-the-daemon.md) for TASK-158: which uncaught throws Bun survives by source, the two crashes on `SQLITE_FULL` through `stampActivity`, `diskFull.absorb` around every write made outside a request, the rate-limited log, the 507 from `routeError`, and why there is no process-wide handler.
 * **Update**: [System load sampler and rail meters](/modules/system-load.md) for TASK-157, retitled from "rail indicator": Memory and Disk space sections covering why `os.freemem()` is wrong on macOS, the `host_statistics64`/sysctl reader over `bun:ffi`, `/proc/meminfo` on Linux, pressure-based high, statfs available blocks per device for the data directory and project volumes, the 10 GiB low threshold, and readers that never throw. Also the shared `meter-parts.tsx`, the memory and disk cards, and the Linux memory limit.

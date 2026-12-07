@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTasks } from "../TaskContext";
 import { TaskShell } from "../components/TaskShell";
+import { MachineScope } from "../machine-scope";
 import { parseTaskSlug } from "../utils/slug";
 import { parseTabSearch } from "../utils/tab-link";
 
@@ -25,15 +26,23 @@ function TaskRoute() {
   const { slug } = Route.useParams();
   const { tab, line, anchor } = Route.useSearch();
   const { id } = parseTaskSlug(slug);
-  const { taskById, loaded } = useTasks();
+  const { taskById, loaded, taskPending } = useTasks();
   const navigate = useNavigate();
+  const task = taskById(id);
 
   // A slug for a task that no longer exists — a stale bookmark, or a task
   // closed on another client — goes home rather than showing an empty shell.
   // Gated on `loaded` because the task list arrives over the socket: without
   // it, every deep link would bounce to `/` in the frame before the first
-  // `tasks` frame landed, which is every cold load.
-  const missing = loaded && !taskById(id);
+  // `tasks` frame landed, which is every cold load. And on every peer's list
+  // too (TASK-159.4), for the same reason: a link to a peer's task is not
+  // missing while that peer is still connecting.
+  const pending = taskPending(id);
+  const missing = loaded && !task && !pending;
+  // Unknown before this daemon's own list has landed is unresolved too: the id
+  // may be a peer's, and a root built now would send the panes' first
+  // requests to this machine.
+  const resolving = !task && (pending || !loaded);
   useEffect(() => {
     if (missing) navigate({ to: "/", replace: true });
   }, [missing, navigate]);
@@ -53,12 +62,17 @@ function TaskRoute() {
   // `/` draws the same empty shell, so there is no flash between the two.
   if (missing) return <TaskShell taskId={null} />;
 
+  // The task's machine, so its terminals attach on that machine's socket.
+  // Everything else in the shell finds the machine by the task's id.
   return (
-    <TaskShell
-      taskId={id}
-      pendingTab={tab ?? null}
-      pendingPosition={line || anchor ? { line, anchor } : undefined}
-      onTabEnsured={clearTab}
-    />
+    <MachineScope machine={task?.machine}>
+      <TaskShell
+        taskId={id}
+        resolving={resolving}
+        pendingTab={tab ?? null}
+        pendingPosition={line || anchor ? { line, anchor } : undefined}
+        onTabEnsured={clearTab}
+      />
+    </MachineScope>
   );
 }

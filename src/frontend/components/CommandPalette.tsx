@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { taskDisplayNames, taskStateOf, useTasks } from "@/frontend/TaskContext";
+import { keyedTasks, projectKey } from "@/frontend/machines";
 import { ArchiveTaskDialog, SuspendTaskDialog } from "@/frontend/components/TaskSidebar";
 import {
   UnarchiveTaskDialog,
@@ -311,7 +312,9 @@ function OpenPalette({
 
   const groups = useMemo((): PaletteGroup<PaletteEntry>[] => {
     const labels = taskDisplayNames(tasks);
-    const projectNames = new Map(projects.map((p) => [p.id, p.name]));
+    // Keyed per machine, as the sidebar keys them: every daemon has a
+    // `general`, and by bare id a peer's name would overwrite ours.
+    const projectNames = new Map(projects.map((p) => [projectKey(p.id, p.machine), p.name]));
     // `enabled: false` stops the fetch, not the cache: these keys are shared
     // with the Explorer's History and Refs — and with this palette's own last
     // search — so React Query hands back whatever was fetched before. The
@@ -335,7 +338,7 @@ function OpenPalette({
       {
         id: "tasks",
         label: "Tasks",
-        items: taskEntries(tasks, {
+        items: taskEntries(keyedTasks(tasks), {
           labels,
           projectNames,
           currentTaskId: taskId,
@@ -352,7 +355,7 @@ function OpenPalette({
         // otherwise bury every action under them at an empty box.
         id: "archived",
         label: "Archived tasks",
-        items: searching ? archivedTaskEntries(archivedTasks, { projectNames }) : [],
+        items: searching ? archivedTaskEntries(keyedTasks(archivedTasks), { projectNames }) : [],
       },
       { id: "changes", label: "Changes", items: changeEntries(changes ?? []) },
       { id: "history", label: "History", items: commitEntries(commits, COMMIT_LIMIT) },

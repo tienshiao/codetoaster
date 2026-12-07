@@ -1,5 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { useTasks } from "@/frontend/TaskContext";
+import { onThisMachine } from "@/frontend/machines";
 import { getComposerDraft, subscribeComposerDraft } from "@/frontend/composer-draft-store";
 import type { ProjectInfo } from "@/lib/xtmux/types";
 
@@ -22,9 +23,13 @@ const selectProjectId = (): string => getComposerDraft().projectId;
  *
  * Undefined only while there are no projects at all: the list arrives over the
  * socket, so the first render has none.
+ *
+ * This machine's projects only, as the composer's own list is, until it can
+ * start a task on a chosen machine (TASK-159.5).
  */
 export function useComposerProject(): ProjectInfo | undefined {
   const projectId = useSyncExternalStore(subscribeComposerDraft, selectProjectId, selectProjectId);
-  const { projects } = useTasks();
+  const { projects: every } = useTasks();
+  const projects = useMemo(() => onThisMachine(every), [every]);
   return projects.find((p) => p.id === projectId) ?? projects[0];
 }

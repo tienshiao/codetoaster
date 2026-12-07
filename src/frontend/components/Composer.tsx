@@ -1,6 +1,7 @@
 import {
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import { CornerDownLeft, Folder, GitBranch, Paperclip, Upload } from "lucide-react";
 import { useTasks } from "@/frontend/TaskContext";
+import { onThisMachine } from "@/frontend/machines";
 import {
   addComposerAttachments,
   applyComposerUrlProject,
@@ -114,7 +116,10 @@ export interface ComposerProps {
  * after a detour through a plain `/` — is not a move and clears nothing.
  */
 export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) {
-  const { projects, createTask } = useTasks();
+  const { projects: every, createTask } = useTasks();
+  // This machine's projects: a task is started here until the composer can
+  // choose a machine (TASK-159.5), and every daemon's `general` shares one id.
+  const projects = useMemo(() => onThisMachine(every), [every]);
   const openTask = useOpenTask();
   const isMobile = useIsMobile();
   // What this daemon can actually run a task on, rather than a list compiled

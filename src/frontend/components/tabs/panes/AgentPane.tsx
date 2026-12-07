@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePty } from "@/frontend/PtyContext";
+import { apiBase, machineOfTask } from "@/frontend/machines";
 import { useTasks } from "@/frontend/TaskContext";
 import {
   XTerminal,
@@ -181,7 +182,7 @@ export function AgentPane({
     // In parallel with the resume, not after it: showing the user where they
     // left off must not wait on a process that takes seconds to come back, and
     // the agent does not exist yet to serve it over the socket anyway.
-    void fetch(`/api/tasks/${taskId}/scrollback`)
+    void fetch(`${apiBase(machineOfTask(taskId))}/tasks/${taskId}/scrollback`)
       .then(async (response) => {
         if (!response.ok) return;
         const body = await response.json();

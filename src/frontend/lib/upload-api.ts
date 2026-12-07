@@ -1,3 +1,5 @@
+import { apiBase, machineOfTask } from "@/frontend/machines";
+
 function body(files: File[]): FormData {
   const formData = new FormData();
   for (const file of files) formData.append("files", file);
@@ -42,6 +44,8 @@ export async function uploadToTerminal(
   ptyId: string,
   files: File[],
 ): Promise<string[]> {
-  const url = `/api/tasks/${taskId}/upload?pty=${encodeURIComponent(ptyId)}`;
+  // On the task's own machine: the PTY is there, and so is the disk the files
+  // have to land on (TASK-159.4).
+  const url = `${apiBase(machineOfTask(taskId))}/tasks/${taskId}/upload?pty=${encodeURIComponent(ptyId)}`;
   return paths(await fetch(url, { method: "POST", body: body(files) }));
 }

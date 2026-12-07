@@ -11,8 +11,8 @@ import type { SocketSubscriber } from "@/frontend/pty-router";
 
 const stubs = vi.hoisted(() => ({ subscriber: null as SocketSubscriber | null }));
 
-vi.mock("@/frontend/PtyContext", () => ({
-  usePty: () => ({
+vi.mock("@/frontend/PtyContext", () => {
+  const pty = {
     isConnected: true,
     send: vi.fn(),
     subscribe: (subscriber: SocketSubscriber) => {
@@ -21,8 +21,10 @@ vi.mock("@/frontend/PtyContext", () => ({
         stubs.subscriber = null;
       };
     },
-  }),
-}));
+  };
+  const hub = { machines: { self: "", peers: [] }, keys: [undefined], get: () => pty };
+  return { usePtyHub: () => hub };
+});
 vi.mock("@/frontend/hooks/use-notification-sound", () => ({ playNotificationSound: vi.fn() }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
 

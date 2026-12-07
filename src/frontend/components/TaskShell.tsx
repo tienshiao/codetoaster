@@ -45,6 +45,10 @@ import type { ExplorerSection } from "@/frontend/explorer-store";
 export interface TaskShellProps {
   /** The task the URL names, or null at `/`. */
   taskId: string | null;
+  /** The task is not known yet and may be a peer's still connecting
+   * (TASK-159.4). Nothing that reads it is mounted until it is, since a
+   * request sent now would go to the wrong machine. */
+  resolving?: boolean;
   /** A `?tab=` deep link's tab key, to be opened if absent and focused if not
    * (§7.3). Null once there is nothing pending. */
   pendingTab?: string | null;
@@ -71,8 +75,15 @@ export interface TaskShellProps {
  * sidebar's ordering, filter and per-row actions — belongs to the shell and its
  * hooks, so the routes stay about addresses.
  */
-export function TaskShell({ taskId, pendingTab = null, pendingPosition, onTabEnsured, children }: TaskShellProps) {
-  const { tasks, loaded, home, openShell, closeShell, setViewedTask } = useTasks();
+export function TaskShell({
+  taskId,
+  resolving = false,
+  pendingTab = null,
+  pendingPosition,
+  onTabEnsured,
+  children,
+}: TaskShellProps) {
+  const { tasks, loaded, home, homeOf, openShell, closeShell, setViewedTask } = useTasks();
   const openTask = useOpenTask();
   const openComposer = useOpenComposer();
   const isMobile = useIsMobile();
@@ -128,8 +139,14 @@ export function TaskShell({ taskId, pendingTab = null, pendingPosition, onTabEns
   const browsableProjectId = browsableProject?.id;
   const root = useMemo<RepoRoot | null>(
     () =>
-      taskId ? taskRoot(taskId) : browsableProjectId ? projectRoot(browsableProjectId) : null,
-    [taskId, browsableProjectId],
+      taskId
+        ? resolving
+          ? null
+          : taskRoot(taskId)
+        : browsableProjectId
+          ? projectRoot(browsableProjectId)
+          : null,
+    [taskId, resolving, browsableProjectId],
   );
   // At the composer, the branch the chosen project's checkout is on (TASK-137):
   // what a task without a worktree runs on, and what one with a worktree
@@ -737,11 +754,18 @@ export function TaskShell({ taskId, pendingTab = null, pendingPosition, onTabEns
                 ...(profileLabel
                   ? [<Badge key="profile" tone="accent">{profileLabel}</Badge>]
                   : []),
+                // A peer's task says which machine it is on (TASK-159.4): the
+                // terminal, the paths and the branch below are all that
+                // machine's, and nothing else on screen says so.
+                ...(selected.machine ? [selected.machine] : []),
                 ...(selected.cwd === selected.worktreeCwd
                   ? []
                   : [
                       <span key="cwd" title={selected.cwd}>
-                        {pathLabel(selected.cwd, home)}
+                        {pathLabel(
+                          selected.cwd,
+                          selected.machine === undefined ? home : homeOf(selected.machine),
+                        )}
                       </span>,
                     ]),
                 ...(selected.branch ? [selected.branch] : []),

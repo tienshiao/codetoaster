@@ -75,6 +75,8 @@ vi.mock("@/frontend/TaskContext", () => ({
     createProject: vi.fn(),
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
+    self: "",
+    peers: [],
   }),
   taskStateOf: () => "exited",
 }));

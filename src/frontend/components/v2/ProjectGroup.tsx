@@ -9,6 +9,12 @@ export interface ProjectGroupProps {
   count?: number;
   /** A task inside wants attention — surfaced so a collapsed group still says so. */
   attention?: boolean;
+  /** The machine the project is on, when the page shows more than one
+   * (TASK-159.4): every daemon has a General, and two headers reading the
+   * same would be indistinguishable. */
+  machine?: string;
+  /** That machine is not answering. */
+  offline?: boolean;
   onToggle?: () => void;
   className?: string;
   children?: ReactNode;
@@ -19,6 +25,8 @@ export function ProjectGroup({
   open = true,
   count,
   attention = false,
+  machine,
+  offline = false,
   onToggle,
   className,
   children,
@@ -38,6 +46,14 @@ export function ProjectGroup({
       >
         <Chevron size={11} className="flex-none" />
         <span className="truncate text-micro font-semibold uppercase tracking-label">{name}</span>
+        {machine ? (
+          <span
+            className="min-w-0 truncate text-micro text-subtle-foreground"
+            title={offline ? `${machine} is offline` : machine}
+          >
+            {offline ? `${machine} · offline` : machine}
+          </span>
+        ) : null}
         {attention ? (
           <span className="size-[5px] flex-none rounded-full bg-state-attention" />
         ) : null}

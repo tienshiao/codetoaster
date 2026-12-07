@@ -53,6 +53,9 @@ export interface ShellTaskGroup {
   /** On the block holding the header and its rows — the reorder cue, when the
    * group as a whole moved (TASK-146). */
   className?: string;
+  /** Its machine, and whether that machine is answering (TASK-159.4). */
+  machine?: string;
+  offline?: boolean;
 }
 
 /**
@@ -72,6 +75,9 @@ export interface ShellUnclaimedWorktree {
    * all. That null is *why* the checkout was left standing, so the row says so
    * rather than drawing a zero nobody established. */
   dirty: number | null;
+  /** The machine it is on, when the page shows more than one (TASK-159.4):
+   * a path names a checkout only on its own disk. */
+  machine?: string;
   actions?: ReactNode;
 }
 
@@ -270,7 +276,10 @@ function UnclaimedSection({ items }: { items: ShellUnclaimedWorktree[] }) {
       <SectionLabel className="pt-1">Unclaimed worktrees</SectionLabel>
       <div className="flex min-h-0 flex-col gap-px overflow-y-auto">
         {items.map((item) => (
-          <div key={item.path} className="flex items-start gap-[9px] rounded-md px-2 py-[5px]">
+          <div
+            key={item.machine ? `${item.machine}:${item.path}` : item.path}
+            className="flex items-start gap-[9px] rounded-md px-2 py-[5px]"
+          >
             <GitBranch size={11} className="mt-[3px] flex-none text-subtle-foreground" />
             <span className="flex min-w-0 flex-1 flex-col gap-px">
               <span className="flex items-baseline gap-1.5">
@@ -309,7 +318,7 @@ function UnclaimedSection({ items }: { items: ShellUnclaimedWorktree[] }) {
                 className="truncate font-mono text-micro tracking-mono text-subtle-foreground"
                 title={item.path}
               >
-                {item.path}
+                {item.machine ? `${item.machine}:${item.path}` : item.path}
               </span>
             </span>
             {item.actions ? <span className="flex flex-none items-center">{item.actions}</span> : null}
@@ -569,6 +578,8 @@ export function AppShell({
                     open={group.open}
                     count={group.count}
                     attention={group.attention}
+                    machine={group.machine}
+                    offline={group.offline}
                     onToggle={group.onToggle}
                   >
                     <TaskRows tasks={group.tasks ?? []} />

@@ -23,18 +23,22 @@ const stubs = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-vi.mock("./PtyContext", () => ({
-  usePty: () => ({
+// One machine, this one: the store as it is with no peers configured. The
+// federated cases are `TaskContext-machines.render.tsx`'s.
+vi.mock("./PtyContext", () => {
+  const pty = {
     isConnected: true,
-    send: stubs.send,
+    send: (message: unknown) => stubs.send(message),
     subscribe: (subscriber: SocketSubscriber) => {
       stubs.subscriber = subscriber;
       return () => {
         stubs.subscriber = null;
       };
     },
-  }),
-}));
+  };
+  const hub = { machines: { self: "", peers: [] }, keys: [undefined], get: () => pty };
+  return { usePtyHub: () => hub };
+});
 vi.mock("./hooks/use-notification-sound", () => ({
   playNotificationSound: stubs.playNotificationSound,
 }));

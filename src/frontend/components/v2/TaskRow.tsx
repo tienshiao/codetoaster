@@ -77,6 +77,16 @@ export interface TaskRowProps {
    * count would be naming something that is no longer on disk.
    */
   archived?: boolean;
+  /**
+   * Which machine the task runs on, when the page shows more than one
+   * (TASK-159.4). Absent with no peers, and then the row is what it always
+   * was. Set on every row once there are peers, this machine's included: a
+   * label only on some rows would make the unlabelled ones a guess.
+   */
+  machine?: string;
+  /** The task's machine is not answering. The row stays, dimmed and marked,
+   * showing what it last said: gone from the list would read as deleted. */
+  offline?: boolean;
   onClick?: () => void;
   className?: string;
 }
@@ -180,10 +190,12 @@ export function TaskRow({
   worktree = false,
   worktreeFacts,
   archived = false,
+  machine,
+  offline = false,
   onClick,
   className,
 }: TaskRowProps) {
-  const dim = archived || state === "suspended" || state === "exited";
+  const dim = archived || offline || state === "suspended" || state === "exited";
   const facts =
     !archived && worktreeFacts && worthShowing(worktreeFacts) ? worktreeFacts : null;
   // Anything below the title makes the row a stack, and the trailing column has
@@ -250,6 +262,17 @@ export function TaskRow({
           size={11}
           className={cn("flex-none text-subtle-foreground", stacked && "mt-[5px]")}
         />
+      ) : null}
+      {machine ? (
+        <span
+          className={cn(
+            "max-w-20 flex-none truncate text-micro text-subtle-foreground",
+            stacked && "mt-1",
+          )}
+          title={offline ? `${machine} is offline` : machine}
+        >
+          {offline ? `${machine} · offline` : machine}
+        </span>
       ) : null}
       {meta ? (
         <span
