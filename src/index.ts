@@ -13,6 +13,7 @@ import type { DaemonOptions } from "./cli/daemon";
       host: { type: "string" },
       "allowed-host": { type: "string", multiple: true },
       db: { type: "string" },
+      peers: { type: "string" },
       "harvest-after": { type: "string" },
       "evict-after": { type: "string" },
       "uploads-after": { type: "string" },
@@ -66,6 +67,7 @@ import type { DaemonOptions } from "./cli/daemon";
 
   const port = typeof values.port === "string" ? parseInt(values.port, 10) : parseInt(process.env.PORT || "4000", 10);
   const dbPath = typeof values.db === "string" ? values.db : undefined;
+  const peersPath = typeof values.peers === "string" ? values.peers : undefined;
   // Loopback unless asked otherwise: the daemon starts agents in the user's
   // repositories with nothing in front of it, so reachability is opt-in.
   const hostname = typeof values.host === "string" ? values.host : undefined;
@@ -93,6 +95,7 @@ import type { DaemonOptions } from "./cli/daemon";
         dbPath,
         hostname,
         allowedHosts,
+        peersPath,
         harvestAfterMs: resolveDuration(
           values["harvest-after"],
           process.env.CODETOASTER_HARVEST_AFTER,

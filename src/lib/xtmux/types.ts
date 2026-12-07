@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { AgentState, Lifecycle, TitleSource, WorktreeState } from "../db";
 import type { BranchStatus } from "../worktree/status";
+import type { TerminalTunnel } from "../federation/tunnel";
 
 /** What a project decides on behalf of the tasks started in it.
  *
@@ -576,4 +577,7 @@ export interface ClientInfo {
 
 export interface WebSocketData {
   clientId: string;
+  /** Set on a `/terminal?machine=<peer>` socket, which is spliced to that
+   * peer and is never one of this daemon's clients (TASK-159.3). */
+  tunnel?: TerminalTunnel;
 }

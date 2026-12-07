@@ -128,6 +128,10 @@ export function daemonArgs(options: DaemonOptions): string[] {
     args.push("--allowed-host", name);
   }
 
+  if (options.peersPath) {
+    args.push("--peers", options.peersPath);
+  }
+
   // Tested against `undefined` rather than for truthiness: `0` is a real value
   // here — it is how a tier is turned off — and a falsy check would drop it,
   // handing the child the thirty-minute default the user had just disabled.

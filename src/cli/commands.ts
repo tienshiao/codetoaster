@@ -65,6 +65,7 @@ export async function cmdStart(options: DaemonOptions): Promise<void> {
         options.dbPath ||
         options.hostname ||
         options.allowedHosts?.length ||
+        options.peersPath ||
         options.harvestAfterMs !== undefined ||
         options.evictAfterMs !== undefined ||
         options.uploadsAfterMs !== undefined ||
@@ -452,6 +453,8 @@ Options:
   --db <path>     Database path (default: ~/.codetoaster/data.db)
   --host <addr>   Address to bind (default: 127.0.0.1; widen at your own risk)
   --allowed-host <name>  Extra host name the UI may be reached by (repeatable)
+  --peers <path>         Other daemons to reach through this one
+                         (default: ~/.codetoaster/peers.json; absent: none)
   --harvest-after <dur>  Suspend an idle task after this long
                          (default: 30m; 0 disables; env CODETOASTER_HARVEST_AFTER)
   --evict-after <dur>    Base grace before a suspended checkout is dropped

@@ -34,6 +34,9 @@ import { cacheStats as highlightCacheStats } from "./lib/highlight/cache";
 import { startSymbolSweep, symbolStoreStats } from "./lib/symbols/store";
 import { initDatabase } from "./lib/db";
 import { loadProfiles, profilesPath } from "./lib/agent/profiles";
+import { loadFederation, peersPath } from "./lib/federation/peers";
+import { terminalTunnelFor } from "./lib/federation/tunnel";
+import { federationProxyRoutes, machinesRoutes } from "./api/federation";
 import {
   configureOriginGuard,
   crossOriginRefusal,
@@ -100,6 +103,10 @@ export interface ServerOptions {
   /** How long a symbol index nobody asks for is kept in memory (TASK-142).
    * `0` keeps it until the count cap or its directory going pushes it out. */
   symbolsAfterMs?: number;
+  /** Where to read federation's peers from (TASK-159.1), in place of
+   * `~/.codetoaster/peers.json`. A path rather than the parsed config so it
+   * survives the respawn under `start` like every other option here. */
+  peersPath?: string;
 }
 
 export function startServer(options?: ServerOptions) {
@@ -126,6 +133,18 @@ export function startServer(options?: ServerOptions) {
   if (profiles.userDefined.length > 0) {
     const n = profiles.userDefined.length;
     console.log(`Loaded ${n} agent profile${n === 1 ? "" : "s"} from ${profilesPath()}`);
+  }
+  // Beside the profiles and for the same reason: a peers.json that does not
+  // parse fails the start, naming the file, rather than leaving a machine
+  // missing from the sidebar with nothing to say why.
+  const federationPath = options?.peersPath ?? peersPath();
+  const federation = loadFederation(federationPath, undefined, options?.peersPath !== undefined);
+  if (federation.peers.length > 0) {
+    const n = federation.peers.length;
+    console.log(
+      `Federating as "${federation.name}" with ${n} peer${n === 1 ? "" : "s"} from ${federationPath}: ` +
+        federation.peers.map((p) => `${p.name} (${p.url})`).join(", "),
+    );
   }
   taskManager.loadProjects();
   // Every `live` row is a lie at boot: the PTYs died with the previous daemon
@@ -269,6 +288,7 @@ export function startServer(options?: ServerOptions) {
         ...worktreeRoutes,
         ...highlightRoutes,
         ...symbolRoutes,
+        ...machinesRoutes(federation),
         ...diagnosticsRoutes({
           sampler: memorySampler,
           startedAt: startTime,
@@ -290,6 +310,12 @@ export function startServer(options?: ServerOptions) {
           },
         }),
       })),
+
+      // Guarded, because the proxy drops the browser's Origin before the peer
+      // sees it and that is only safe once this daemon has judged it. Not
+      // compressed: a peer's body is already encoded for this browser, or plain
+      // because it asked for plain, and compressing would buffer a stream.
+      ...guardApiRoutes(federationProxyRoutes(federation)),
 
       "/api/ping": guardRoute({
         GET() {
@@ -351,16 +377,22 @@ export function startServer(options?: ServerOptions) {
       // because every send asks to be (lib/xtmux/socket.ts).
       perMessageDeflate: terminalSocketCompression,
 
+      // A tunnel socket belongs to a peer (TASK-159.3): its frames go there
+      // untouched, and it is never registered here, so it gets none of this
+      // daemon's tasks, terminals or load feed.
       open(ws) {
+        if (ws.data.tunnel) return ws.data.tunnel.open(ws);
         taskManager.registerClient(ws.data.clientId, ws);
         loadSocket.onOpen(ws);
       },
 
       message(ws, message) {
+        if (ws.data.tunnel) return ws.data.tunnel.fromBrowser(message);
         handleClientMessage(taskManager, ws, message);
       },
 
       close(ws) {
+        if (ws.data.tunnel) return ws.data.tunnel.browserClosed();
         // Unregister first: detaching now broadcasts the shrunken viewer count
         // for every task this client held, and the client it is about is the
         // one whose socket has just gone.
@@ -376,8 +408,11 @@ export function startServer(options?: ServerOptions) {
         // the guard rather than a thing behind it: it takes `attach` and
         // `input` for any terminal, and `kill` for any task.
         if (!isSameOriginRequest(req)) return crossOriginRefusal();
+        // `?machine=<peer>` asks for that peer's socket through this one.
+        const tunnel = terminalTunnelFor(url, federation);
+        if (tunnel instanceof Response) return tunnel;
         const upgraded = server.upgrade(req, {
-          data: { clientId: generateClientId() },
+          data: { clientId: generateClientId(), tunnel },
         });
         if (upgraded) return;
         return new Response("WebSocket upgrade failed", { status: 400 });
