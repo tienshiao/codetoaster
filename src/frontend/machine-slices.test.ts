@@ -133,6 +133,26 @@ test("several machines merge by recency, a peer with no slice yet counting as em
   expect(merged.tasks.map((t) => t.id)).toEqual(["a", "c", "b"]);
 });
 
+test("with several machines, a list whose own inputs did not change keeps its identity", () => {
+  const first = slices([
+    [undefined, { tasks: [task("a")] }],
+    ["box", { tasks: [{ ...task("b"), machine: "box" }] }],
+  ]);
+  const before = mergeSlices([undefined, "box"], first);
+  // The archived fetch landing: a new slice, the same `tasks` array.
+  const local = first.get(undefined)!;
+  const second = new Map(first).set(undefined, { ...local, archived: [task("z", { lifecycle: "archived" })] });
+  const after = mergeSlices([undefined, "box"], second, before);
+  expect(after.tasks).toBe(before.tasks);
+  expect(after.projects).toBe(before.projects);
+  expect(after.archived).not.toBe(before.archived);
+  expect(after.archived.map((t) => t.id)).toEqual(["z"]);
+
+  // A real change to one machine's tasks still rebuilds.
+  const third = new Map(second).set("box", { ...second.get("box")!, tasks: [] });
+  expect(mergeSlices([undefined, "box"], third, after).tasks.map((t) => t.id)).toEqual(["a"]);
+});
+
 test("peer ids are named; a project id this machine also has stays local", () => {
   const all = slices([
     [undefined, { projects: [project("general")] }],

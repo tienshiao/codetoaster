@@ -29,6 +29,7 @@ import {
   seedTask,
   stamp,
   type MachineKey,
+  type MergedLists,
   type MachineProject,
   type MachineSlice,
   type MachineTask,
@@ -458,7 +459,12 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     [updateSlice],
   );
 
-  const merged = useMemo(() => mergeSlices(order, slices), [order, slices]);
+  const mergedRef = useRef<MergedLists | undefined>(undefined);
+  const merged = useMemo(() => {
+    const next = mergeSlices(order, slices, mergedRef.current);
+    mergedRef.current = next;
+    return next;
+  }, [order, slices]);
   const { tasks, projects, unclaimed, archived: archivedTasks } = merged;
   const local = slices.get(undefined) ?? EMPTY_SLICE;
   const loaded = local.loaded;

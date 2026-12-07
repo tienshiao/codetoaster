@@ -67,7 +67,13 @@ import type { DaemonOptions } from "./cli/daemon";
 
   const port = typeof values.port === "string" ? parseInt(values.port, 10) : parseInt(process.env.PORT || "4000", 10);
   const dbPath = typeof values.db === "string" ? values.db : undefined;
-  const peersPath = typeof values.peers === "string" ? values.peers : undefined;
+  // A bare `--peers` parses as `true` under `strict: false`. Dropping it would
+  // read the default file instead — a hub that quietly starts standalone.
+  if (values.peers !== undefined && typeof values.peers !== "string") {
+    console.error("--peers needs a path");
+    process.exit(1);
+  }
+  const peersPath = values.peers;
   // Loopback unless asked otherwise: the daemon starts agents in the user's
   // repositories with nothing in front of it, so reachability is opt-in.
   const hostname = typeof values.host === "string" ? values.host : undefined;

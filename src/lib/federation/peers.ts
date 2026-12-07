@@ -105,7 +105,9 @@ export function loadFederation(
     if (name.length > MAX_MACHINE_NAME) fail(`"name" is longer than ${MAX_MACHINE_NAME} characters`);
   }
 
-  const rawPeers = doc.peers ?? [];
+  // Only absent means none: a `null` is a file that said something, and
+  // reading it as "no peers" is the silent standalone start this refuses.
+  const rawPeers = doc.peers === undefined ? [] : doc.peers;
   if (!Array.isArray(rawPeers)) fail(`"peers" must be an array`);
   const peers: Peer[] = [];
   // Case-folded, so `Studio` and `studio` cannot both be configured and then

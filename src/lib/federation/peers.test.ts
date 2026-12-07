@@ -71,6 +71,7 @@ describe("loadFederation", () => {
     ["an unknown key", { peer: [] }, /unknown key "peer"/],
     ["a non-string name", { name: 7 }, /"name" must be a non-empty string/],
     ["peers not an array", { peers: {} }, /"peers" must be an array/],
+    ["peers null", { peers: null }, /"peers" must be an array/],
     ["a peer that is not an object", { peers: ["studio"] }, /peer 1 must be an object/],
     ["a peer with an unknown key", { peers: [{ name: "a", url: "http://a", host: "x" }] }, /unknown key "host"/],
     ["a peer with no name", { peers: [{ url: "http://a" }] }, /peer 1 needs a "name"/],

@@ -177,6 +177,7 @@ export interface MergedLists {
 export function mergeSlices(
   order: readonly MachineKey[],
   slices: ReadonlyMap<MachineKey, MachineSlice>,
+  previous?: MergedLists,
 ): MergedLists {
   const present = order.map((key) => slices.get(key) ?? EMPTY_SLICE);
   if (present.length === 1) {
@@ -188,13 +189,35 @@ export function mergeSlices(
       archived: only.archived,
     };
   }
+  // Each list is rebuilt only when one of its own per-machine arrays changed,
+  // and otherwise handed back as the same array. A slice changes as a whole —
+  // fetching the archived list writes a new slice whose `tasks` is untouched —
+  // and a merged `tasks` that changed identity then would read to the
+  // sidebar's reorder guard as the server moving rows under the user's own
+  // toggle.
+  const keep = <T,>(field: keyof MergedLists, build: () => T[]): T[] => {
+    const before = previous?.[field] as T[] | undefined;
+    const sources = present.map((s) => s[field]);
+    if (before && mergedFrom.get(before)?.length === sources.length &&
+        mergedFrom.get(before)!.every((source, i) => source === sources[i])) {
+      return before;
+    }
+    const next = build();
+    mergedFrom.set(next, sources);
+    return next;
+  };
   return {
-    tasks: byRecency(present.flatMap((s) => s.tasks)),
-    projects: present.flatMap((s) => s.projects),
-    unclaimed: present.flatMap((s) => s.unclaimed),
-    archived: present.flatMap((s) => s.archived),
+    tasks: keep("tasks", () => byRecency(present.flatMap((s) => s.tasks))),
+    projects: keep("projects", () => present.flatMap((s) => s.projects)),
+    unclaimed: keep("unclaimed", () => present.flatMap((s) => s.unclaimed)),
+    archived: keep("archived", () => present.flatMap((s) => s.archived)),
   };
 }
+
+/** Which per-machine arrays a merged list was built from, so the next merge
+ * can tell whether it would build the same thing. Weak, because a merged list
+ * nobody holds any more is one nothing will ask about. */
+const mergedFrom = new WeakMap<object, readonly unknown[]>();
 
 /**
  * Which ids are a peer's, for `setMachineIds`. Archived rows count: unarchive
