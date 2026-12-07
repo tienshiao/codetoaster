@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-06T23:35:00Z'
-updated_date: '2026-12-07T01:23:00Z'
+updated_date: '2026-12-07T01:27:00Z'
 labels:
   - federation
 dependencies: []
@@ -33,6 +33,12 @@ Every API call the UI makes for a peer's task or project must reach that peer. T
 <!-- SECTION:PLAN:BEGIN -->
 Route /api/m/:machine/* inside guardApiRoutes forwards to the configured peer's /api/*: streams body, strips host/origin/referer/cookie/sec-fetch-*/hop-by-hop, handles Bun fetch auto-decompression, passes status and body through; 404 unknown machine, 400 traversal, 502 unreachable. Route tests against a stub Bun.serve peer.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Code review saw 'a caller that asked for no coding gets none' fail once in 9 runs (JSON parse of a body starting 'not'). Not reproduced in 25 later runs of the four federation test files; no handler in them answers with such a text. Unexplained; suspect a server from another test outliving its test on a reused port.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 

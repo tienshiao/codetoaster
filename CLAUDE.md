@@ -5,7 +5,9 @@ Browser-based workspace for coding-agent tasks. A task runs an agent (Claude Cod
 by default, or another profile) in a PTY, usually in a git worktree of its own,
 with shell terminals, a diff, files and history beside it. A daemon owns the
 PTYs and pushes them over one WebSocket, and several browsers can attach to the
-same task at once.
+same task at once. Optionally a daemon federates with peers on other machines,
+and the browser then holds one socket per machine
+([federation](wiki/modules/federation.md)).
 
 ## Project Structure
 
@@ -26,6 +28,7 @@ src/
                         #   (create, resume, suspend, archive, terminals, ...); see
                         #   wiki/modules/task-manager-layout.md
   lib/agent/            # Agent profiles, spawn command, hook state, transcripts
+  lib/federation/       # peers.json and the /terminal?machine= tunnel; api/federation.ts proxies /api/m/<peer>/
   lib/worktree/         # Per-task git worktrees: create, WIP snapshots, restore, evict, reconcile
   lib/xtmux/            # PTYs, terminal naming, WebSocket message types and send helpers
   lib/highlight/        # Server-side tree-sitter tokenizing, grammar registry, cache
@@ -37,7 +40,8 @@ src/
     index.html          # HTML entry point (Bun HTML import)
     frontend.tsx        # React root
     TaskContext.tsx     # Global state: tasks, projects, WebSocket, activity
-    PtyContext.tsx      # Per-PTY routing over the one socket (pty-router.ts)
+    PtyContext.tsx      # One socket and PTY router per machine (pty-router.ts); MachineScope picks one
+    machines.ts         # Federation registry: this machine, peers, which machine a task or project is on
     Terminal.tsx        # @xterm/xterm wrapper
     DiffView.tsx        # Code review diff (comments/symbols over DiffLayout)
     layout-store.ts     # Each task's tab layout: tabs, split groups, focus
@@ -49,7 +53,7 @@ src/
     components/git/     # Commit list, graph, detail, ref sidebar
     components/ui/      # shadcn/ui primitives left from v1 (do not grow)
     components/v2/      # The v2 design system: shell components + AppShell
-    hooks/              # React hooks (WebSocket, theme, git queries, etc.)
+    hooks/              # React hooks (theme, git queries, etc.)
     lib/                # cn() helper, attachment uploads, agent options
     utils/              # Diff parsing, commit graph lanes, ref tree, slugs, link matching
     routes/             # TanStack Router file-based routes

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-06T23:35:00Z'
-updated_date: '2026-12-07T01:23:00Z'
+updated_date: '2026-12-07T01:29:00Z'
 labels:
   - federation
   - frontend
@@ -34,6 +34,12 @@ The browser has to hold one socket per machine and merge the task lists, then ro
 <!-- SECTION:PLAN:BEGIN -->
 Machine registry (self, peers, id to machine) with apiBase(); rootApi and raw /api call sites prefix /api/m/<name> for peer ids; socket connection object so PtyProvider holds one router per machine; MachineScope context makes usePty resolve the task's machine; TaskContext keeps per-machine slices, stamps machine, merges with byRecency, routes sends per machine, ignores peer load frames, keeps offline slices marked; sidebar shows machine labels and offline state only when peers exist.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Second browser pass through a hub (4610) and peer (4611): History and a commit tab, a file tab with highlighting, rename, archive (preview from the peer), the archived list including the peer row, unarchive, and delete all reached the peer. An upload through /api/m/studio/tasks/:id/upload landed on the peer and was typed into its terminal (sent with curl in the browser's multipart shape). Cold task links re-checked after the review's t.$slug fix: a peer task on the hub (all requests prefixed), a local task on the hub (unprefixed), and a task on a server with no peers file (no machine UI).
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
