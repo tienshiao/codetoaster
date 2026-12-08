@@ -35,8 +35,12 @@ import { Checkbox } from "@/frontend/components/v2/Checkbox";
 import { KeyHint } from "@/frontend/components/v2/KeyHint";
 import { Select } from "@/frontend/components/v2/Select";
 import {
+  defaultModelLabel,
+  defaultProfileLabel,
   knownValue,
+  MODEL_OPTIONS,
   modelOptions,
+  profileLabel,
   profileOptions,
 } from "@/frontend/lib/agent-options";
 // From `profile.ts`, which imports nothing, and not from the registry beside
@@ -46,8 +50,6 @@ import { TextInput } from "@/frontend/components/v2/TextInput";
 import { Textarea } from "@/frontend/components/v2/Textarea";
 import { moveLayout } from "@/frontend/layout-store";
 import { projectRoot, rootId } from "@/frontend/repo-root";
-
-const MODELS = modelOptions("Project default");
 
 export interface ComposerProps {
   /** The project to open on, if the caller has an opinion (§7.5). */
@@ -120,7 +122,6 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
   // the options below are the unset choice alone for that first frame — which
   // is what the control already holds and what an untouched submit sends.
   const { data: profiles } = useProfiles();
-  const PROFILES = profileOptions(profiles, "Project default");
 
   const draft = useSyncExternalStore(subscribeComposerDraft, getComposerDraft, getComposerDraft);
   // In the draft and not here, because the submit outlives this: it awaits an
@@ -180,16 +181,24 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
     if (resolved) setComposerDraftProject(resolved.id);
   }, [projects, draft.projectId]);
 
+  // The agent options, from the fetched list. The empty choice says what it
+  // resolves to rather than a bare "Project default" nobody can remember
+  // across many projects (TASK-161).
+  const PROFILES = profileOptions(
+    profiles,
+    defaultProfileLabel(profiles, project?.defaultProfile ?? null),
+  );
+
   // Each chip is the user's override if there is one, else the selected
   // project's own answer. Derived every render rather than seeded when the
   // selection moves, so the frame where the list first lands and picks the
   // first project is already right, and moving the project is only a matter of
   // the store clearing the overrides.
-  const model = draft.model ?? knownValue(MODELS, project?.defaultModel ?? null);
+  const model = draft.model ?? knownValue(MODEL_OPTIONS, project?.defaultModel ?? null);
   // Derived against the fetched list as well as the project, because its
   // options arrive over the network: `knownValue` against a list that has not
   // landed answers "unset" for every project, so a value stored when the
-  // selection moved would show "Project default" over a project that has one —
+  // selection moved would show the empty choice over a project that has one —
   // and would never correct itself, since the selection is not what changed
   // when the answer came back. Read every render, it simply becomes right.
   //
@@ -215,6 +224,17 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
   const effectiveProfile = profile || project?.defaultProfile || DEFAULT_PROFILE;
   const capabilities = profiles?.find((p) => p.name === effectiveProfile)?.capabilities;
   const takesModel = capabilities?.model ?? true;
+
+  // The model's empty choice names what it resolves to, like the agent's
+  // above: the project's column, else whichever agent this task will run on
+  // picks its own — so it follows the agent select, not just the project. An
+  // agent that takes no model is passed none, whatever the project set, so the
+  // disabled chip says that rather than naming a model or an agent's default.
+  const MODELS = modelOptions(
+    takesModel
+      ? defaultModelLabel(project?.defaultModel ?? null, profileLabel(profiles, effectiveProfile))
+      : "No model",
+  );
 
   // A project with nowhere to make one. "General" is the case in practice: it
   // has no directory, so a task in it runs wherever the daemon does and there

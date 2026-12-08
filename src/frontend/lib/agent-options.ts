@@ -1,5 +1,8 @@
 import type { SelectOption } from "@/frontend/components/v2/Select";
 import type { ProfileSummary } from "@/frontend/hooks/use-profiles";
+// From `profile.ts`, which imports nothing, and not from the registry beside
+// it, which reads the daemon's configuration off disk.
+import { DEFAULT_PROFILE } from "@/lib/agent/profile";
 
 // What a task can be told to run as, in one place because two surfaces choose
 // from it: the composer picks per task, and project settings pick the default
@@ -21,7 +24,8 @@ export const MODEL_OPTIONS: readonly SelectOption[] = [
 
 /** `""` is not a value — it is the absence of one, which is how both surfaces
  * say "someone below me decides this". For the composer that someone is the
- * project; for the project it is Claude Code's own default. Same empty string
+ * project, and past it the agent's own default; for the project it is the
+ * agent's own default directly. Same empty string
  * either way, because both end up as a field left off the wire. */
 export const UNSET = "";
 
@@ -50,11 +54,45 @@ export function profileOptions(
   ];
 }
 
+/** A profile's display label, or its bare name when the list has not landed
+ * or does not hold it — the name is still what the server will run. */
+export function profileLabel(profiles: ProfileSummary[] | undefined, name: string): string {
+  return profiles?.find((p) => p.name === name)?.label ?? name;
+}
+
+/** What the composer's empty agent choice resolves to, said on the choice
+ * itself (TASK-161). A bare "Project default" left the user to remember every
+ * project's settings, so they picked explicitly every time.
+ *
+ * The chain is the server's: the project's column, else `claude`. Only a
+ * project that set one gets to call it the project's; the fallback is
+ * nobody's choice and says so. */
+export function defaultProfileLabel(
+  profiles: ProfileSummary[] | undefined,
+  projectProfile: string | null,
+): string {
+  if (projectProfile) return `Project default (${profileLabel(profiles, projectProfile)})`;
+  return `Default (${profileLabel(profiles, DEFAULT_PROFILE)})`;
+}
+
+/** What the composer's empty model choice resolves to. A project that set
+ * none puts no `--model` on the argv, so the agent picks — which agent is
+ * whatever the agent select currently resolves to, hence `agentLabel`. A
+ * column this build has no option for is shown raw, since it is still what
+ * the server will pass. */
+export function defaultModelLabel(projectModel: string | null, agentLabel: string): string {
+  if (projectModel) {
+    const label = MODEL_OPTIONS.find((o) => o.value === projectModel)?.label ?? projectModel;
+    return `Project default (${label})`;
+  }
+  return `${agentLabel} default`;
+}
+
 /** A stored value the select can actually display. A column holding something
  * this build has no option for would otherwise leave the control blank; the
  * empty choice is both honest and identical in effect, since an absent field
  * resolves to exactly that. */
-export function knownValue(options: SelectOption[], value: string | null): string {
+export function knownValue(options: readonly SelectOption[], value: string | null): string {
   if (value && options.some((o) => o.value === value)) return value;
   return UNSET;
 }

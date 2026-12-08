@@ -387,7 +387,7 @@ describe("the agent select", () => {
 
     // The frame before the fetch lands: "pi" is not an option yet, so the
     // control shows the only thing it honestly can.
-    expect(selectValue("agent")).toBe("Project default");
+    expect(selectValue("agent")).toBe("Project default (pi)");
     // And it corrects itself rather than staying wrong, which a seed keyed
     // only on the project selection would not have done — nothing about the
     // selection changed when the answer came back.
@@ -452,6 +452,8 @@ describe("the agent select", () => {
     chooseOption("agent", "Shell (no agent)");
     expect(model().disabled).toBe(true);
     expect(model().title).toBe("This agent takes no model");
+    // And its empty choice names no model and no agent's default (TASK-161).
+    expect(selectValue("model")).toBe("No model");
 
     chooseOption("agent", "pi");
     expect(model().disabled).toBe(false);
@@ -459,8 +461,8 @@ describe("the agent select", () => {
 
   test("the project's default decides it too, not just an explicit choice", async () => {
     // The effective profile is what the *server* will resolve to, so a project
-    // defaulting to the shell disables the model with the select still on
-    // "Project default".
+    // defaulting to the shell disables the model with the select still on the
+    // empty choice.
     stubs.projects = [project("general", { defaultProfile: "shell" })];
     mount(<Composer />);
 
@@ -479,7 +481,7 @@ describe("the agent select", () => {
     // give the real answer.
     expect((screen.getByRole("combobox", { name: "model" }) as HTMLButtonElement).disabled)
       .toBe(false);
-    expect(selectValue("agent")).toBe("Project default");
+    expect(selectValue("agent")).toBe("Project default (shell)");
   });
 });
 
@@ -497,14 +499,59 @@ test("the composer never sends a permission mode", async () => {
   expect(stubs.createTask.mock.calls[0]![0]).not.toHaveProperty("permissionMode");
 });
 
-test("changing project re-seeds the model from the project it moved to", () => {
+test("changing project re-seeds the model from the project it moved to", async () => {
   stubs.projects = [project("general", { defaultModel: "opus" }), project("web")];
   mount(<Composer />);
   expect(selectValue("model")).toBe("Opus");
 
   chooseOption("project", "web");
   // Not carried across: the choice belonged to the project it was read from.
-  expect(selectValue("model")).toBe("Project default");
+  // "web" sets no model, so the agent picks its own, and the chip says whose.
+  await waitFor(() => expect(selectValue("model")).toBe("Claude Code default"));
+});
+
+/**
+ * Saying what the empty choice resolves to (TASK-161).
+ *
+ * A bare "Project default" made the user remember every project's settings,
+ * so they chose explicitly every time. The chips seed from a project that set
+ * something; these are the cases where the empty choice is what shows.
+ */
+describe("the empty choice names its default", () => {
+  test("a project that set nothing shows Claude Code and the agent's own model", async () => {
+    mount(<Composer />);
+
+    await waitFor(() => expect(selectValue("agent")).toBe("Default (Claude Code)"));
+    expect(selectValue("model")).toBe("Claude Code default");
+  });
+
+  test("the model's default follows the agent the task will run on", async () => {
+    mount(<Composer />);
+    await waitFor(() => expect(selectValue("model")).toBe("Claude Code default"));
+
+    chooseOption("agent", "pi");
+    expect(selectValue("model")).toBe("pi default");
+  });
+
+  test("choosing it on a project with a default names that default", async () => {
+    stubs.projects = [project("general", { defaultModel: "opus", defaultProfile: "pi" })];
+    mount(<Composer />);
+    await waitFor(() => expect(selectValue("agent")).toBe("pi"));
+
+    chooseOption("model", "Project default (Opus)");
+    chooseOption("agent", "Project default (pi)");
+    expect(selectValue("model")).toBe("Project default (Opus)");
+    expect(selectValue("agent")).toBe("Project default (pi)");
+
+    // And it is still the empty choice: nothing goes on the wire, and the
+    // server resolves both against the project.
+    submitKey(type("ship it"));
+    await waitFor(() => expect(stubs.createTask).toHaveBeenCalledTimes(1));
+    expect(stubs.createTask.mock.calls[0]![0]).toMatchObject({
+      model: undefined,
+      profile: undefined,
+    });
+  });
 });
 
 describe("the project a group's + asked for", () => {

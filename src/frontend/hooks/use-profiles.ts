@@ -25,7 +25,8 @@ async function fetchProfiles(): Promise<ProfileSummary[]> {
  * restarting, and a restart drops the socket and reloads the client anyway.
  *
  * Every consumer has to render before the answer lands. The composer shows a
- * profile select with only "Project default" in it and disables nothing, which
+ * profile select with only the unset choice in it (labelled with the bare
+ * profile name until the list can say better) and disables nothing, which
  * is the honest reading of "we have not been told yet" — and is also what the
  * request already means, since an absent field is what the unset choice sends.
  */
