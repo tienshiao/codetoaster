@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-08T00:22:00Z'
-updated_date: '2026-12-08T00:34:00Z'
+updated_date: '2026-12-08T00:35:00Z'
 labels: []
 dependencies: []
 ordinal: 162000
@@ -31,6 +31,12 @@ The new-task composer offers "Project default" in its agent and model selects wi
 <!-- SECTION:PLAN:BEGIN -->
 1. Pure label helpers in agent-options.ts (profileLabel, defaultProfileLabel, defaultModelLabel). 2. Composer builds the agent and model options per render with the empty choice labelled by what it resolves to; seeding and wire payload unchanged. 3. Unit tests for the helpers, render tests for the composer labels.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Re-verified after the review fix on an isolated server: General with agent Shell shows a disabled model chip reading No model; switching to pi shows pi default. Narrow (phone) width not checked in a browser because the window would not resize; the chip row is flex-wrap. A shell-default project that also sets a model still shows that model seeded and disabled, as before this change.
+<!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
