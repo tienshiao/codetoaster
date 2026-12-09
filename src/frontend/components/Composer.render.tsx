@@ -2,7 +2,7 @@ import { test, expect, describe, vi, afterEach, beforeEach } from "vitest";
 import type { ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { chooseOption, selectValue } from "../../../test/v2-select";
+import { chooseOption, openSelect, selectValue } from "../../../test/v2-select";
 import type { ProfileSummary } from "../hooks/use-profiles";
 import {
   getComposerDraft,
@@ -26,11 +26,19 @@ import type { ProjectInfo, TaskInfo } from "../../lib/xtmux/types";
 const stubs = vi.hoisted(() => ({
   createTask: vi.fn<(options?: unknown, reporting?: unknown) => Promise<TaskResult<TaskInfo>>>(),
   openTask: vi.fn(),
-  projects: [] as ProjectInfo[],
+  projects: [] as (ProjectInfo & { machine?: string })[],
+  peers: [] as { name: string; online: boolean; settled: boolean }[],
+  machinesKnown: true,
 }));
 
 vi.mock("@/frontend/TaskContext", () => ({
-  useTasks: () => ({ projects: stubs.projects, createTask: stubs.createTask }),
+  useTasks: () => ({
+    projects: stubs.projects,
+    createTask: stubs.createTask,
+    peers: stubs.peers,
+    machinesKnown: stubs.machinesKnown,
+    self: "laptop",
+  }),
 }));
 vi.mock("@/frontend/hooks/use-task-nav", async (importOriginal) => ({
   // The real module, with only the navigation replaced. `COMPOSER_PROMPT_ID`
@@ -45,7 +53,10 @@ const { Composer } = await import("./Composer");
 // The real constant, through the mock above, which spreads the real module.
 const { COMPOSER_PROMPT_ID } = await import("@/frontend/hooks/use-task-nav");
 
-function project(id: string, overrides: Partial<ProjectInfo> = {}): ProjectInfo {
+function project(
+  id: string,
+  overrides: Partial<ProjectInfo & { machine: string }> = {},
+): ProjectInfo & { machine?: string } {
   return {
     id,
     name: id,
@@ -88,6 +99,8 @@ beforeEach(() => {
   // open on — prompt, attachments, project and all.
   resetComposerDraft();
   stubs.projects = [project("general"), project("web")];
+  stubs.peers = [];
+  stubs.machinesKnown = true;
   stubs.createTask.mockReset();
   stubs.createTask.mockResolvedValue({ ok: true, value: created });
   stubs.openTask.mockReset();
@@ -1447,5 +1460,154 @@ describe("path completion", () => {
     } finally {
       document.removeEventListener("keydown", seen);
     }
+  });
+});
+
+/**
+ * Starting a task on a peer (TASK-159.5): every machine's projects are offered,
+ * a repeated id is told apart by its machine, and everything machine-local —
+ * agents, `@` paths, uploads — is asked of the machine the task will run on.
+ */
+describe("on a peer", () => {
+  let asked: string[];
+
+  beforeEach(() => {
+    asked = [];
+    // Two Generals: ours, and box's, which has a directory.
+    stubs.projects = [
+      project("general"),
+      project("web", { initialPath: "~/web" }),
+      project("general", { machine: "box", initialPath: "/srv/box" }),
+      project("api", { machine: "studio" }),
+    ];
+    stubs.peers = [
+      { name: "box", online: true, settled: true },
+      { name: "studio", online: false, settled: true },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        asked.push(url);
+        if (url.endsWith("/uploads")) {
+          const files = (init?.body as FormData).getAll("files") as File[];
+          return Response.json({ paths: files.map((f) => `/home/box/up/${f.name}`) });
+        }
+        if (url.includes("/directories")) {
+          return Response.json({ parent: "/", directories: [], home: "/home/box", entries: [] });
+        }
+        return Response.json(profiles);
+      }),
+    );
+  });
+
+  test("every machine's projects are offered, named by machine, an offline one not choosable", () => {
+    mount(<Composer />);
+    expect(selectValue("project")).toBe("general · laptop");
+
+    openSelect("project");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "general · laptop",
+      "web · laptop",
+      "general · box",
+      "api · studio · offline",
+    ]);
+    expect(
+      screen.getByRole("option", { name: "api · studio · offline" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
+  test("a peer's project starts the task there, and asks it for agents, paths and uploads", async () => {
+    requestComposerProject("general@box");
+    mount(<Composer />);
+    expect(selectValue("project")).toBe("general · box");
+    await waitFor(() => expect(asked).toContain("/api/m/box/profiles"));
+    expect(asked).not.toContain("/api/profiles");
+
+    // An absolute `@` path is a path on box.
+    const box = screen.getByLabelText("Prompt") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@/sr", selectionStart: 4, selectionEnd: 4 } });
+    await waitFor(() =>
+      expect(asked.some((url) => url.startsWith("/api/m/box/directories?path=%2Fsr"))).toBe(true),
+    );
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "shot.png")] } });
+    fireEvent.change(box, { target: { value: "look" } });
+    submitKey(box);
+
+    await waitFor(() => expect(stubs.createTask).toHaveBeenCalledTimes(1));
+    expect(asked).toContain("/api/m/box/uploads");
+    expect(asked).not.toContain("/api/uploads");
+    const options = stubs.createTask.mock.calls[0]![0] as CreateTaskOptions;
+    // The machine named outright, and the project by the id box knows it by.
+    expect(options.machine).toBe("box");
+    expect(options.projectId).toBe("general");
+    expect(options.prompt).toBe("look\n\n/home/box/up/shot.png");
+    expect(asked.every((url) => !url.startsWith("/api/directories"))).toBe(true);
+  });
+
+  test("choosing a project moves the task to its machine", async () => {
+    mount(<Composer />);
+    chooseOption("project", "general · box");
+    expect(getComposerDraft().projectId).toBe("general@box");
+    submitKey(type("go"));
+    await waitFor(() => expect(stubs.createTask).toHaveBeenCalledTimes(1));
+    expect((stubs.createTask.mock.calls[0]![0] as CreateTaskOptions).machine).toBe("box");
+  });
+
+  test("this machine's project still starts here, by its bare id", async () => {
+    mount(<Composer projectId="general" />);
+    submitKey(type("go"));
+    await waitFor(() => expect(stubs.createTask).toHaveBeenCalledTimes(1));
+    const options = stubs.createTask.mock.calls[0]![0] as CreateTaskOptions;
+    expect(options.machine).toBeUndefined();
+    expect(options.projectId).toBe("general");
+  });
+
+  test("a peer's project named before its machine has answered is waited for", () => {
+    // A reload at `/?project=general@box`: this machine's list is in, box's
+    // is not yet.
+    stubs.projects = [project("general")];
+    stubs.peers = [{ name: "box", online: false, settled: false }];
+    const view = mount(<Composer projectId="general@box" />);
+    expect(getComposerDraft().projectId).toBe("general@box");
+    // The chip shows this machine's General meanwhile, so nothing may start.
+    expect(startButton().disabled).toBe(true);
+
+    stubs.projects = [project("general"), project("general", { machine: "box" })];
+    stubs.peers = [{ name: "box", online: true, settled: true }];
+    view.rerender(<Composer projectId="general@box" />);
+    expect(selectValue("project")).toBe("general · box");
+    expect(startButton().disabled).toBe(false);
+  });
+
+  test("a peer's project that is gone once its machine has answered falls back", () => {
+    stubs.projects = [project("general"), project("web", { machine: "box" })];
+    mount(<Composer projectId="gone@box" />);
+    expect(getComposerDraft().projectId).toBe("general");
+  });
+
+  test("a key naming a machine the page does not have waits only until the list is in", () => {
+    // A stale `/?project=general@gone`: before `/api/machines` answers it may
+    // yet be a peer; after, it is not one, and the composer must not stay
+    // unable to start anything.
+    stubs.machinesKnown = false;
+    const view = mount(<Composer projectId="general@gone" />);
+    expect(getComposerDraft().projectId).toBe("general@gone");
+    expect(startButton().disabled).toBe(true);
+
+    stubs.machinesKnown = true;
+    view.rerender(<Composer projectId="general@gone" />);
+    expect(getComposerDraft().projectId).toBe("general");
+    expect(startButton().disabled).toBe(false);
+  });
+
+  test("a project on a peer that is not answering cannot start a task", () => {
+    // Chosen while studio was up; its project stays listed now it is down.
+    requestComposerProject("api@studio");
+    mount(<Composer />);
+    expect(getComposerDraft().projectId).toBe("api@studio");
+    expect(startButton().disabled).toBe(true);
   });
 });

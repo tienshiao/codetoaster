@@ -1,4 +1,5 @@
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
+import { useEffect } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { PtyProvider, usePty, usePtyHub, type PtyContextValue } from "./PtyContext";
 import { MachineScope } from "./machine-scope";
@@ -185,4 +186,86 @@ test("a peer gone from the list is closed and its consumers go inert", async () 
   await waitFor(() => expect(seen.peers).toEqual([]));
   expect(box.readyState).toBe(3);
   expect(seen.box!.isConnected).toBe(false);
+});
+
+test("a machines frame on this machine's socket opens a socket to the peer it adds", async () => {
+  const seen: Seen = {};
+  const subscribed: unknown[] = [];
+  function Listen() {
+    const pty = usePty();
+    useEffect(() => pty.subscribe({ onMessage: (m) => subscribed.push(m) }), [pty]);
+    return null;
+  }
+  render(
+    <PtyProvider>
+      <Hub seen={seen} />
+      <Listen />
+    </PtyProvider>,
+  );
+  socketFor()!.open();
+  await waitFor(() => expect(socketFor("box")).toBeDefined());
+  const box = socketFor("box")!;
+  box.open();
+  const fetches = () => (fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+  const before = fetches();
+
+  // Discovery found a machine while the daemon ran: no reconnect, just the
+  // frame, and the list is asked for again.
+  machinesResponse = () =>
+    new Response(JSON.stringify({ self: "laptop", peers: [{ name: "box" }, { name: "studio" }] }), {
+      status: 200,
+    });
+  socketFor()!.receive({ type: "machines" });
+  await waitFor(() => expect(socketFor("studio")).toBeDefined());
+  expect(seen.peers).toEqual(["box", "studio"]);
+  expect(fetches()).toBe(before + 1);
+  // The peer already listed keeps its socket, and the frame is the
+  // provider's: nothing subscribed to the socket is handed it.
+  expect(socketFor("box")).toBe(box);
+  expect(box.readyState).toBe(1);
+  expect(subscribed).toEqual([]);
+
+  // A peer's own list is the peer's business.
+  box.receive({ type: "machines" });
+  expect(fetches()).toBe(before + 1);
+});
+
+test("overlapping asks: a newer answer wins, and a newer failure does not discard an older answer", async () => {
+  const pending: Array<(r: Response) => void> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      if (url !== "/api/machines") throw new Error(`unexpected fetch ${url}`);
+      return new Promise<Response>((resolve) => pending.push(resolve));
+    }),
+  );
+  const list = (...peers: string[]) =>
+    new Response(JSON.stringify({ self: "laptop", peers: peers.map((name) => ({ name })) }), {
+      status: 200,
+    });
+  const seen: Seen = {};
+  render(
+    <PtyProvider>
+      <Hub seen={seen} />
+    </PtyProvider>,
+  );
+
+  // The connect's ask, then a frame's, both out at once; the newer answers
+  // first and the older lands after it with a shorter list.
+  socketFor()!.open();
+  socketFor()!.receive({ type: "machines" });
+  await waitFor(() => expect(pending).toHaveLength(2));
+  await act(async () => pending[1]!(list("box", "studio")));
+  await waitFor(() => expect(seen.peers).toEqual(["box", "studio"]));
+  await act(async () => pending[0]!(list("box")));
+  expect(seen.peers).toEqual(["box", "studio"]);
+
+  // Two more out at once; this time the newer one fails. The older one's list
+  // is still the freshest there is, and is taken.
+  socketFor()!.receive({ type: "machines" });
+  socketFor()!.receive({ type: "machines" });
+  await waitFor(() => expect(pending).toHaveLength(4));
+  await act(async () => pending[3]!(new Response("", { status: 500 })));
+  await act(async () => pending[2]!(list("box", "studio", "air")));
+  await waitFor(() => expect(seen.peers).toEqual(["box", "studio", "air"]));
 });

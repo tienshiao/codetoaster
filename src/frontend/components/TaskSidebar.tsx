@@ -8,8 +8,8 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { taskStateOf, useTasks } from "@/frontend/TaskContext";
-import { keyedTasks, projectKey } from "@/frontend/machines";
+import { taskStateOf, useTasks, type MachineProject } from "@/frontend/TaskContext";
+import { keyedTasks, machineLabel as labelMachine, projectKey } from "@/frontend/machines";
 import { archiveSummary } from "@/frontend/archive-summary";
 import { groupByProject, selectTasks } from "@/frontend/task-list";
 import {
@@ -24,12 +24,7 @@ import { ago } from "@/frontend/utils/taskTimes";
 import { detailsOf } from "@/frontend/task-details";
 import { flashClass } from "@/frontend/change-pulse-store";
 import { useReorderGuard } from "@/frontend/reorder-guard";
-import type {
-  ArchivePreview,
-  ProjectInfo,
-  ProjectSettings,
-  TaskInfo,
-} from "@/lib/xtmux/types";
+import type { ArchivePreview, ProjectSettings, TaskInfo } from "@/lib/xtmux/types";
 import type { AppShellProps, ShellTask } from "@/frontend/components/v2/AppShell";
 import { Dialog } from "@/frontend/components/v2/Dialog";
 import { IconButton } from "@/frontend/components/v2/IconButton";
@@ -41,7 +36,11 @@ import {
   type UnarchiveTaskDialogProps,
 } from "@/frontend/components/UnarchiveTaskDialog";
 import { usePreviewOnOpen } from "@/frontend/hooks/use-preview-on-open";
-import { BLANK_PROJECT, ProjectDialog } from "@/frontend/components/ProjectDialog";
+import {
+  BLANK_PROJECT,
+  ProjectDialog,
+  type MachineChoices,
+} from "@/frontend/components/ProjectDialog";
 
 /**
  * The chat-history / resume list (§7.5): the shell's left column, fed by
@@ -378,11 +377,14 @@ export function UnclaimedActions({
 }
 
 interface ProjectActionsProps {
-  project: ProjectInfo;
-  /** Absent for a peer's project (TASK-159.4): the settings dialog picks a
-   * path from this machine's disk, and the composer starts tasks here, so
-   * both wait for machine targeting (TASK-159.5). Delete is the same message
-   * wherever the project is, so it stays. */
+  /** Stamped with its machine when it is a peer's (TASK-159.4). */
+  project: MachineProject;
+  /** The page's machines, when it has peers, for the settings dialog to say
+   * which one this project is on. */
+  machines?: MachineChoices;
+  /** Absent while the project's machine is not answering: a settings save
+   * sent to a dropped peer's socket would go nowhere. A peer's project is
+   * otherwise edited like ours, browsing the peer's disk (TASK-159.5). */
   onSave?: (name: string, initialPath: string, settings: Partial<ProjectSettings>) => void;
   onDelete: (id: string) => void;
   /** General is the fallback every orphaned task moves to, so deleting it would
@@ -398,7 +400,14 @@ interface ProjectActionsProps {
   onNewTask?: () => void;
 }
 
-function ProjectActions({ project, onSave, onDelete, deletable, onNewTask }: ProjectActionsProps) {
+function ProjectActions({
+  project,
+  machines,
+  onSave,
+  onDelete,
+  deletable,
+  onNewTask,
+}: ProjectActionsProps) {
   const [confirming, setConfirming] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const name = project.name;
@@ -417,6 +426,7 @@ function ProjectActions({ project, onSave, onDelete, deletable, onNewTask }: Pro
           />
           <ProjectSettingsDialog
             project={project}
+            machines={machines}
             open={settingsOpen}
             onSave={onSave}
             onClose={() => setSettingsOpen(false)}
@@ -456,8 +466,19 @@ function ProjectActions({ project, onSave, onDelete, deletable, onNewTask }: Pro
  */
 export function NewProjectButton({
   onCreate,
+  machines,
 }: {
-  onCreate: (name: string, initialPath: string, settings: Partial<ProjectSettings>) => void;
+  /** `machine` is the one the dialog chose, absent for this one. */
+  onCreate: (
+    name: string,
+    initialPath: string,
+    settings: Partial<ProjectSettings>,
+    machine: string | undefined,
+  ) => void;
+  /** The page's machines, when it has peers: the dialog then asks which one
+   * to make the project on (TASK-159.5). Absent, it asks nothing and the
+   * project is this machine's. */
+  machines?: MachineChoices;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -479,6 +500,7 @@ export function NewProjectButton({
         seedKey="new"
         onSubmit={onCreate}
         onClose={() => setOpen(false)}
+        machines={machines}
       />
     </>
   );
@@ -490,7 +512,9 @@ export interface TaskSidebarOptions {
   /** What the header's New task button does, and each project group header's.
    * Passed in rather than decided here: it is a navigation, and the sidebar
    * knows about tasks, not about addresses. The group headers name their
-   * project; the header at the top names none. */
+   * project — by its `projectKey`, which is the bare id for this machine's and
+   * `<id>@<machine>` for a peer's (TASK-159.5); the header at the top names
+   * none. */
   onNewTask: (options?: { projectId?: string }) => void;
   /** The clock the reorder lockout and cues are dated by (TASK-146). A test's
    * to set; the rows' ages still read the wall clock. */
@@ -558,8 +582,13 @@ export function useTaskSidebar({
     () => new Map(projects.map((p) => [projectKey(p.id, p.machine), p])),
     [projects],
   );
-  const machineLabel = (machine: string | undefined) =>
-    federated ? (machine ?? self) : undefined;
+  const machineLabel = (machine: string | undefined) => labelMachine(machine, self, federated);
+  // What the project dialogs offer and say about machines (TASK-159.5);
+  // absent with no peers, and the dialogs then ask nothing about them.
+  const machineChoices = useMemo<MachineChoices | undefined>(
+    () => (federated ? { self, peers } : undefined),
+    [federated, self, peers],
+  );
   // The filter, the grouping, the archived toggle and the closed groups live in
   // `sidebar-store`, not in this component (TASK-67). `/` and `/t/$slug` are
   // separate route components that each render their own `TaskShell`, so a
@@ -637,10 +666,15 @@ export function useTaskSidebar({
   /** One message for the whole dialog — the name, the path and the defaults
    * (TASK-61). `updateProject` takes all three because renaming, moving and
    * reconfiguring are the same write, and splitting them would give a failure
-   * a way to land half of it. */
+   * a way to land half of it. On the project's own machine (TASK-159.5). */
   const handleSaveProject = useCallback(
-    (id: string, name: string, initialPath: string, settings: Partial<ProjectSettings>) =>
-      updateProject(id, name, initialPath, settings),
+    (
+      id: string,
+      name: string,
+      initialPath: string,
+      settings: Partial<ProjectSettings>,
+      machine: string | undefined,
+    ) => updateProject(id, name, initialPath, settings, machine),
     [updateProject],
   );
 
@@ -905,28 +939,39 @@ export function useTaskSidebar({
       // Only for a project that is really one. `groupByProject` also emits a
       // group for tasks whose project has gone, and there is nothing behind
       // that header to configure or delete.
+      //
+      // A peer's project is configured and started in like ours, on its own
+      // machine (TASK-159.5) — except while that machine is not answering,
+      // when there is nothing at the other end to save to or start on.
       actions: project ? (
-        project.machine === undefined ? (
-          <ProjectActions
-            project={project}
-            onSave={(name, path, settings) => handleSaveProject(project.id, name, path, settings)}
-            onDelete={handleDeleteProject}
-            deletable={project.id !== "general"}
-            onNewTask={() => onNewTask({ projectId: project.id })}
-          />
-        ) : (
+        project.machine !== undefined && offline.has(project.machine) ? (
           <ProjectActions
             project={project}
             onDelete={(id) => handleDeleteProject(id, project.machine)}
             deletable={project.id !== "general"}
           />
+        ) : (
+          <ProjectActions
+            project={project}
+            machines={machineChoices}
+            onSave={(name, path, settings) =>
+              handleSaveProject(project.id, name, path, settings, project.machine)
+            }
+            onDelete={(id) => handleDeleteProject(id, project.machine)}
+            deletable={project.id !== "general"}
+            // The key, not the id: the composer has to find this machine's
+            // project among every machine's, and `general` is on all of them.
+            onNewTask={() => onNewTask({ projectId: projectKey(project.id, project.machine) })}
+          />
         )
       ) : undefined,
       };
     });
-  }, [rows, cuedRows, reorder.cues, projectGroups, closedGroups, projectByKey, handleSaveProject, handleDeleteProject, onNewTask, federated, self, offline]);
+  }, [rows, cuedRows, reorder.cues, projectGroups, closedGroups, projectByKey, handleSaveProject, handleDeleteProject, onNewTask, federated, self, offline, machineChoices]);
 
-  const headerActions: ReactNode = <NewProjectButton onCreate={createProject} />;
+  const headerActions: ReactNode = (
+    <NewProjectButton onCreate={createProject} machines={machineChoices} />
+  );
 
   // Straight through: the shell draws the band and decides that an empty list
   // is no band at all, so there is nothing to filter or sort here. Each entry

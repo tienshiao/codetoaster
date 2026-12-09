@@ -17,7 +17,7 @@ import { playNotificationSound } from "./hooks/use-notification-sound";
 import { usePtyHub } from "./PtyContext";
 import { retainLayouts } from "./layout-store";
 import { projectRoot, rootId } from "./repo-root";
-import { apiBase, machineOfProject, machineOfTask, setMachineIds } from "./machines";
+import { apiBase, machineOfTask, setMachineIds } from "./machines";
 import {
   EMPTY_SLICE,
   applyActivityStamps,
@@ -84,6 +84,11 @@ export interface TaskMutationError {
 export type TaskResult<T> = { ok: true; value: T } | { ok: false; error: TaskMutationError };
 
 export interface CreateTaskOptions {
+  /** The machine to start it on, which is its project's (TASK-159.5): absent
+   * for this one. Named by the caller, never looked up from `projectId` —
+   * every daemon has a `general`. Not sent: it picks the URL, and the body
+   * names the project by its bare id. */
+  machine?: string;
   prompt?: string;
   projectId?: string;
   cwd?: string;
@@ -143,6 +148,10 @@ export interface TaskContextValue {
   /** The other machines and their state. Empty with no peers configured, and
    * then nothing about machines is drawn anywhere. */
   peers: PeerState[];
+  /** Whether `/api/machines` has answered, so `peers` is the whole list: a
+   * machine missing from it then is one this page does not have, rather than
+   * one it has not heard about yet. */
+  machinesKnown: boolean;
   /**
    * Whether a task this store does not know may still turn up: this daemon's
    * list has landed, but the machine list or a peer's has not, and the peer is
@@ -243,20 +252,25 @@ export interface TaskContextValue {
    * they already are (`ClientMessage`). Neither answers, because the server
    * re-broadcasts the whole list when either lands; `createProject` returns the
    * id it minted so the caller can select what it just made.
+   *
+   * Both go to `machine`'s socket — absent for this one — and that machine's
+   * broadcast is what brings the change back (TASK-159.5).
    */
   createProject: (
     name: string,
     initialPath: string,
     settings?: Partial<ProjectSettings>,
+    machine?: string,
   ) => string;
   /** `settings` is a patch — an absent field keeps what the project has.
-   * This machine's projects only: the dialog browses this machine's disk for
-   * the path (a peer's waits on TASK-159.5). */
+   * `machine` is the project's own stamp, for the reason `deleteProject`'s
+   * is. */
   updateProject: (
     id: string,
     name: string,
     initialPath: string,
     settings?: Partial<ProjectSettings>,
+    machine?: string,
   ) => void;
   /** `machine` is the project's own stamp: a project id alone does not say
    * which machine it is on, since every daemon has a `general`. */
@@ -475,7 +489,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // task's first request has to know where to go. Derived from state alone,
   // so writing it twice is writing the same thing.
   const ids = useMemo(() => machineIds(order, slices), [order, slices]);
-  setMachineIds(ids.tasks, ids.projects);
+  setMachineIds(ids.tasks);
 
   const peerNames = hub.machines?.peers;
   // Kept by value, so a task delta — which is a new slice map — does not hand
@@ -534,6 +548,10 @@ export function TaskProvider({ children }: { children: ReactNode }) {
         if (machine === undefined) systemLoad.append(message);
         return;
       }
+      // The peer list changed (TASK-159.5). `PtyProvider` takes it before the
+      // router and re-reads the list; nothing in the task lists moves until a
+      // new peer's own snapshot lands, so there is nothing here to do.
+      if (message.type === "machines") return;
 
       if (message.type === "tasks") {
         // Asked for, whichever ask it answers, so the connected effect below
@@ -596,15 +614,14 @@ export function TaskProvider({ children }: { children: ReactNode }) {
       //
       // A task with no worktree runs in its project's own directory, which is
       // the tree the composer's Explorer browses under the project root
-      // (TASK-106) — so that root's caches are stale too. Only for this
-      // machine's tasks: a project root names a local project (a peer's
-      // `general` and ours share an id), so a peer's change would otherwise
-      // flash a tree it has nothing to do with.
+      // (TASK-106) — so that root's caches are stale too. On the task's own
+      // machine: a peer's `general` and ours share an id, and only the root
+      // carrying the machine keeps a peer's change off our tree (TASK-159.5).
       if (message.type === "changed") {
         const task = tasksRef.current.find((t) => t.id === message.taskId);
         const extra =
-          task && task.machine === undefined && task.worktreePath === null
-            ? [rootId(projectRoot(task.projectId))]
+          task && task.worktreePath === null
+            ? [rootId(projectRoot(task.projectId, task.machine))]
             : [];
         // What each root's file listing already holds, for a frame naming
         // ignored paths (TASK-130): a build writing under a listed `dist`
@@ -725,18 +742,16 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!sweepable) return;
     const ids = new Set(tasks.map((t) => t.id));
-    for (const p of projects) ids.add(rootId(projectRoot(p.id)));
+    for (const p of projects) ids.add(rootId(projectRoot(p.id, p.machine)));
     retainTaskViewStates(ids);
     retainLayouts(ids);
     changePulses.retain(ids);
   }, [tasks, projects, sweepable]);
 
   const createTask = useCallback(
-    async (options: CreateTaskOptions = {}, reporting?: RequestOptions) => {
-      // On the project's machine. The composer offers only this machine's
-      // projects until it can target a machine (TASK-159.5), so today this is
-      // always local.
-      const machine = options.projectId ? machineOfProject(options.projectId) : undefined;
+    async ({ machine, ...options }: CreateTaskOptions = {}, reporting?: RequestOptions) => {
+      // On the machine the caller named, which is its project's (TASK-159.5).
+      // The body is the rest: the peer knows its project by the bare id.
       const result = await request<TaskInfo>(
         `${apiBase(machine)}/tasks`,
         {
@@ -1040,14 +1055,35 @@ export function TaskProvider({ children }: { children: ReactNode }) {
   // server-assigned one would only come back with the next broadcast and the
   // caller could not tell which project in it was the one it just asked for.
   //
-  // This machine's, until projects can be made on a chosen one (TASK-159.5).
-  const createProject = useCallback(
-    (name: string, initialPath: string, settings?: Partial<ProjectSettings>) => {
-      const id = generateUUID();
-      hubRef.current.get(undefined).send({ type: "createProject", id, name, initialPath, settings });
-      return id;
+  // On the machine the dialog chose (TASK-159.5): its socket, and so its
+  // table and its disk, which is where the path was browsed.
+  // A project message goes over its machine's socket, which drops a frame it
+  // cannot send: there is no reply to notice the absence by. A peer's socket
+  // can be down while a dialog naming it is open (TASK-159.5), so that case is
+  // said rather than lost with the form.
+  const sendProjectMessage = useCallback(
+    (machine: string | undefined, message: ClientMessage, what: string) => {
+      const target = hubRef.current.get(machine);
+      if (machine !== undefined && !target.isConnected) {
+        toast.error(`Could not ${what}`, { description: `${machine} is not connected.` });
+        return;
+      }
+      target.send(message);
     },
     [],
+  );
+
+  const createProject = useCallback(
+    (name: string, initialPath: string, settings?: Partial<ProjectSettings>, machine?: string) => {
+      const id = generateUUID();
+      sendProjectMessage(
+        machine,
+        { type: "createProject", id, name, initialPath, settings },
+        `create ${name}`,
+      );
+      return id;
+    },
+    [sendProjectMessage],
   );
 
   /** Rename a project, move it, and set what it decides for its tasks.
@@ -1057,14 +1093,25 @@ export function TaskProvider({ children }: { children: ReactNode }) {
    * never showed. There is no reply to wait for — the server re-broadcasts the
    * whole list, the same as create and delete. */
   const updateProject = useCallback(
-    (id: string, name: string, initialPath: string, settings?: Partial<ProjectSettings>) =>
-      hubRef.current.get(undefined).send({ type: "updateProject", id, name, initialPath, settings }),
-    [],
+    (
+      id: string,
+      name: string,
+      initialPath: string,
+      settings?: Partial<ProjectSettings>,
+      machine?: string,
+    ) =>
+      sendProjectMessage(
+        machine,
+        { type: "updateProject", id, name, initialPath, settings },
+        `save ${name}`,
+      ),
+    [sendProjectMessage],
   );
 
   const deleteProject = useCallback(
-    (id: string, machine?: string) => hubRef.current.get(machine).send({ type: "deleteProject", id }),
-    [],
+    (id: string, machine?: string) =>
+      sendProjectMessage(machine, { type: "deleteProject", id }, "delete the project"),
+    [sendProjectMessage],
   );
 
   const taskById = useCallback((id: string) => tasksRef.current.find((t) => t.id === id), []);
@@ -1090,6 +1137,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
       homeOf,
       self,
       peers,
+      machinesKnown,
       taskPending,
       loaded,
       isConnected,
@@ -1123,6 +1171,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
       homeOf,
       self,
       peers,
+      machinesKnown,
       taskPending,
       loaded,
       isConnected,

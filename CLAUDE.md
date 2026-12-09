@@ -28,7 +28,7 @@ src/
                         #   (create, resume, suspend, archive, terminals, ...); see
                         #   wiki/modules/task-manager-layout.md
   lib/agent/            # Agent profiles, spawn command, hook state, transcripts
-  lib/federation/       # peers.json and the /terminal?machine= tunnel; api/federation.ts proxies /api/m/<peer>/
+  lib/federation/       # peers.json, Tailscale discovery, the /terminal?machine= tunnel; api/federation.ts proxies /api/m/<peer>/
   lib/worktree/         # Per-task git worktrees: create, WIP snapshots, restore, evict, reconcile
   lib/xtmux/            # PTYs, terminal naming, WebSocket message types and send helpers
   lib/highlight/        # Server-side tree-sitter tokenizing, grammar registry, cache

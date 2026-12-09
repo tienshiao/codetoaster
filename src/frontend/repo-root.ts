@@ -21,17 +21,31 @@
  * none of them should pull the others in to do it. The imports are the token
  * codec, shared with the server, and the machine registry (TASK-159.4); both
  * are import-free themselves.
+ *
+ * A project root carries its machine (TASK-159.5). Task ids are UUIDs, so the
+ * registry can say which machine a task is on; project ids are not — every
+ * daemon has a `general` — so a peer's project has to be named with its
+ * machine, or its caches, view state and layout would be this machine's
+ * `general`'s.
  */
 import { encodeWorktreeToken } from "@/lib/worktree-token";
-import { apiBase, machineOfProject, machineOfTask } from "./machines";
+import { apiBase, machineOfTask, projectKey } from "./machines";
 
-/** A root named directly: a task's checkout or a project's directory. */
-export type BaseRoot = { kind: "task"; id: string } | { kind: "project"; id: string };
+/** A root named directly: a task's checkout or a project's directory. A
+ * project's `machine` is absent for this machine's, so a page with no peers
+ * builds exactly the roots it always did. */
+export type BaseRoot =
+  | { kind: "task"; id: string }
+  | { kind: "project"; id: string; machine?: string };
 
 export type RepoRoot = BaseRoot | { kind: "worktree"; base: BaseRoot; path: string };
 
 export const taskRoot = (id: string): RepoRoot => ({ kind: "task", id });
-export const projectRoot = (id: string): RepoRoot => ({ kind: "project", id });
+/** A project's directory, on `machine` — absent for this machine. The key is
+ * left off rather than set to undefined, so a local root equals the one built
+ * before machines existed. */
+export const projectRoot = (id: string, machine?: string): RepoRoot =>
+  machine === undefined ? { kind: "project", id } : { kind: "project", id, machine };
 /** Another worktree of `base`'s repository, at the absolute `path`. A
  * worktree root's own base is used when one is passed, so worktrees never
  * nest. */
@@ -49,12 +63,19 @@ export function baseRoot(root: RepoRoot): BaseRoot {
 const PROJECT_PREFIX = "project:";
 const WORKTREE_PREFIX = "worktree:";
 
+/** The machine a root's repository is on: the registry's answer for a task,
+ * the root's own for a project. Undefined is this machine. */
+export function machineOfRoot(root: RepoRoot): string | undefined {
+  const base = baseRoot(root);
+  return base.kind === "task" ? machineOfTask(base.id) : base.machine;
+}
+
 /** URL prefix: `/api/tasks/<id>`, `/api/projects/<id>` or
  * `/api/worktrees/<token>` — under `/api/m/<machine>` when the base task or
- * project is a peer's, so every view built on a root follows it there. */
+ * project is a peer's, so every view built on a root follows it there. The
+ * path names the bare id: the peer knows its own projects by it. */
 export function rootApi(root: RepoRoot): string {
-  const base = baseRoot(root);
-  const api = apiBase(base.kind === "task" ? machineOfTask(base.id) : machineOfProject(base.id));
+  const api = apiBase(machineOfRoot(root));
   if (root.kind === "worktree") {
     const token = encodeWorktreeToken({
       scope: root.base.kind === "task" ? "tasks" : "projects",
@@ -81,8 +102,12 @@ export function rootGitImageUrl(root: RepoRoot, ref: string, path: string): stri
 /**
  * The root's identity in caches and stores: the bare task id for a task — so
  * every existing query key, view-state slot and localStorage entry keeps its
- * address — and `project:<id>` for a project. A task id is a UUID, so the two
- * never collide.
+ * address — and `project:<id>` for this machine's project. A task id is a
+ * UUID, so the two never collide.
+ *
+ * A peer's project is `project:<id>@<machine>` (`projectKey`), so its
+ * `general` and ours keep apart in every cache and store, and this machine's
+ * ids are the ones they always were — nothing stored needs migrating.
  *
  * A worktree root is `worktree:<base>:<path>`, with the base's own id
  * URI-encoded so it holds no colon and `baseRootId` can find where it ends —
@@ -92,7 +117,7 @@ export function rootId(root: RepoRoot): string {
   if (root.kind === "worktree") {
     return `${WORKTREE_PREFIX}${encodeURIComponent(rootId(root.base))}:${root.path}`;
   }
-  return root.kind === "task" ? root.id : `${PROJECT_PREFIX}${root.id}`;
+  return root.kind === "task" ? root.id : `${PROJECT_PREFIX}${projectKey(root.id, root.machine)}`;
 }
 
 /** The root id of the task or project a root id belongs to: the id itself,

@@ -55,6 +55,10 @@ export function useOpenTask(): (taskId: string, options?: { tab?: string }) => v
  * about the selection — the composer is free to ignore an id it does not
  * recognise, and does.
  *
+ * The id is a `projectKey` (TASK-159.5): the bare id for this machine's
+ * project, so a page with no peers keeps `/?project=web`, and `<id>@<machine>`
+ * for a peer's, since every daemon has a `general`.
+ *
  * Focus is moved after the navigation rather than left to the pane's own
  * autofocus, because `/` may already be what is showing: nothing remounts then,
  * and the press would otherwise do nothing visible at all.

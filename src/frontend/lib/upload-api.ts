@@ -28,9 +28,13 @@ async function paths(response: Response): Promise<string[]> {
  * Not silent: the composer's submit turns these paths into the prompt it is
  * about to send, so a failure here has to stop the create rather than start a
  * task whose prompt names files that were never written.
+ *
+ * On `machine`, the one the task is about to start on (TASK-159.5): the paths
+ * go into its prompt, and they have to be paths on its disk. Absent is this
+ * machine.
  */
-export async function uploadStaged(files: File[]): Promise<string[]> {
-  return paths(await fetch("/api/uploads", { method: "POST", body: body(files) }));
+export async function uploadStaged(files: File[], machine?: string): Promise<string[]> {
+  return paths(await fetch(`${apiBase(machine)}/uploads`, { method: "POST", body: body(files) }));
 }
 
 /**

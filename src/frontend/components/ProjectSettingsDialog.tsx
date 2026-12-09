@@ -1,8 +1,18 @@
 import type { ProjectInfo, ProjectSettings } from "../../lib/xtmux/types";
-import { ProjectDialog, type ProjectFormValues } from "@/frontend/components/ProjectDialog";
+import { projectKey, type MachineStamp } from "@/frontend/machines";
+import {
+  ProjectDialog,
+  type MachineChoices,
+  type ProjectFormValues,
+} from "@/frontend/components/ProjectDialog";
 
 export interface ProjectSettingsDialogProps {
-  project: ProjectInfo;
+  /** Stamped with its machine when it is a peer's: the dialog browses that
+   * machine's disk and offers its agents (TASK-159.5). */
+  project: ProjectInfo & MachineStamp;
+  /** The page's machines, when it has peers: the dialog then says which one
+   * the project is on. */
+  machines?: MachineChoices;
   open: boolean;
   onClose: () => void;
   /** One call for the whole dialog. `updateProject` takes the name, the path
@@ -36,6 +46,7 @@ function valuesOf(project: ProjectInfo): ProjectFormValues {
  */
 export function ProjectSettingsDialog({
   project,
+  machines,
   open,
   onClose,
   onSave,
@@ -48,10 +59,14 @@ export function ProjectSettingsDialog({
       confirmLabel="Save"
       initial={valuesOf(project)}
       // Keyed by project, so a dialog reopened on a different row re-reads
-      // rather than showing the last one's values.
-      seedKey={project.id}
+      // rather than showing the last one's values. With its machine, since a
+      // peer's `general` is another row with the same id.
+      seedKey={projectKey(project.id, project.machine)}
       onSubmit={onSave}
       onClose={onClose}
+      machine={project.machine}
+      machines={machines}
+      machineFixed
     />
   );
 }

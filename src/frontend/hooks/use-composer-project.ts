@@ -1,11 +1,10 @@
-import { useMemo, useSyncExternalStore } from "react";
-import { useTasks } from "@/frontend/TaskContext";
-import { onThisMachine } from "@/frontend/machines";
+import { useSyncExternalStore } from "react";
+import { useTasks, type MachineProject } from "@/frontend/TaskContext";
+import { resolveProjectKey } from "@/frontend/machines";
 import { getComposerDraft, subscribeComposerDraft } from "@/frontend/composer-draft-store";
-import type { ProjectInfo } from "@/lib/xtmux/types";
 
-/** The draft's selected project id, and nothing else of the draft. */
-const selectProjectId = (): string => getComposerDraft().projectId;
+/** The draft's selected project key, and nothing else of the draft. */
+const selectProjectKey = (): string => getComposerDraft().projectId;
 
 /**
  * The project the composer is drafting for: the draft's selection, or the
@@ -24,12 +23,12 @@ const selectProjectId = (): string => getComposerDraft().projectId;
  * Undefined only while there are no projects at all: the list arrives over the
  * socket, so the first render has none.
  *
- * This machine's projects only, as the composer's own list is, until it can
- * start a task on a chosen machine (TASK-159.5).
+ * Every machine's projects (TASK-159.5), each stamped with its `machine`, and
+ * the draft names one by its `projectKey`: the task starts on whichever
+ * machine the chosen project is on.
  */
-export function useComposerProject(): ProjectInfo | undefined {
-  const projectId = useSyncExternalStore(subscribeComposerDraft, selectProjectId, selectProjectId);
-  const { projects: every } = useTasks();
-  const projects = useMemo(() => onThisMachine(every), [every]);
-  return projects.find((p) => p.id === projectId) ?? projects[0];
+export function useComposerProject(): MachineProject | undefined {
+  const key = useSyncExternalStore(subscribeComposerDraft, selectProjectKey, selectProjectKey);
+  const { projects } = useTasks();
+  return resolveProjectKey(projects, key);
 }

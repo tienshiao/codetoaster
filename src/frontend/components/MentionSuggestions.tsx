@@ -68,6 +68,9 @@ export interface UseMentionOptions {
    * rather than asking a route that would only 400.
    */
   projectId?: string;
+  /** The machine the prompt is going to (TASK-159.5): the project's, and the
+   * disk an absolute `@/…` or `@~/…` names. Absent is this machine. */
+  machine?: string;
   /** The listbox's DOM id, which the textarea points `aria-controls` at. */
   listId?: string;
 }
@@ -95,6 +98,7 @@ export function useMention({
   onValue,
   textarea,
   projectId,
+  machine,
   listId = "composer-mentions",
 }: UseMentionOptions) {
   const [mention, setMention] = useState<Mention | null>(null);
@@ -116,9 +120,9 @@ export function useMention({
   // expanding it here would rewrite a `~` the user typed into a path they did
   // not.
   const absolute = isAbsoluteQuery(query);
-  const listing = useDirectories(query, { enabled: absolute, files: true });
+  const listing = useDirectories(query, { enabled: absolute, files: true, machine });
   const search = useFileSearch(
-    !absolute && projectId ? projectRoot(projectId) : null,
+    !absolute && projectId ? projectRoot(projectId, machine) : null,
     absolute ? "" : query,
     { quietRefusals: true },
   );

@@ -4,7 +4,7 @@ import type { Server } from "bun";
 import { compressRoute, compressRoutes } from "./compress";
 import { federationProxyRoutes, machinesRoutes } from "./federation";
 import { guardApiRoutes, resetOriginGuard } from "./origin";
-import type { FederationConfig } from "../lib/federation/peers";
+import { LiveFederation, type FederationConfig } from "../lib/federation/peers";
 import { waitFor } from "../../test/wait";
 
 // The hub's HTTP half against a real Bun.serve mounting the routes the way
@@ -127,6 +127,17 @@ describe("GET /api/machines", () => {
     const base = startHub({ name: "laptop", peers: [] });
     const res = await fetch(`${base}/api/machines`, { headers: { origin: "https://evil.example" } });
     expect(res.status).toBe(403);
+  });
+
+  test("answers the list as it is now, with a peer discovery added after the start", async () => {
+    const live = new LiveFederation({ name: "laptop", peers: [{ name: "studio", url: "http://100.64.0.7:4000" }] });
+    const base = startHub(live);
+    expect(await (await fetch(`${base}/api/machines`)).json()).toEqual({ self: "laptop", peers: [{ name: "studio" }] });
+    live.merge([{ name: "air", url: "http://100.64.0.8:4000" }]);
+    expect(await (await fetch(`${base}/api/machines`)).json()).toEqual({
+      self: "laptop",
+      peers: [{ name: "studio" }, { name: "air" }],
+    });
   });
 });
 
@@ -305,6 +316,23 @@ describe("/api/m/:machine/*", () => {
     expect(headers.cookie).toBeUndefined();
     expect(Object.keys(headers).filter((h) => h.startsWith("sec-fetch-"))).toEqual([]);
     expect(headers["x-custom"]).toBe("kept");
+  });
+
+  test("reaches a peer added while the hub runs, and follows it when it moves", async () => {
+    const p = startPeer();
+    const live = new LiveFederation({ name: "laptop", peers: [] });
+    const base = startHub(live);
+    expect((await fetch(`${base}/api/m/studio/tasks`)).status).toBe(404);
+    live.merge([{ name: "studio", url: `http://127.0.0.1:${p.port}` }]);
+    const res = await fetch(`${base}/api/m/studio/tasks`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ id: "t1" }]);
+    // Moved to an address nothing answers at: the hub follows the list.
+    const gone = Bun.serve({ port: 0, fetch: () => new Response() });
+    const goneUrl = `http://127.0.0.1:${gone.port}`;
+    gone.stop(true);
+    live.merge([{ name: "studio", url: goneUrl }]);
+    expect((await fetch(`${base}/api/m/studio/tasks`)).status).toBe(502);
   });
 
   test("an unknown machine is a 404", async () => {

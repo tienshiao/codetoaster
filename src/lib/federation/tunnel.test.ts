@@ -1,7 +1,7 @@
 import { test, expect, describe, afterEach, beforeEach } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
 import { crossOriginRefusal, isSameOriginRequest, resetOriginGuard } from "../../api/origin";
-import type { FederationConfig } from "./peers";
+import { LiveFederation, type FederationConfig } from "./peers";
 import {
   TUNNEL_OVERFLOW,
   TUNNEL_PEER_UNREACHABLE,
@@ -147,6 +147,13 @@ describe("terminalTunnelFor", () => {
     const tunnel = terminalTunnelFor(new URL("http://h/terminal?machine=studio"), config);
     expect(tunnel).toBeInstanceOf(TerminalTunnel);
     expect((tunnel as TerminalTunnel).machine).toBe("studio");
+  });
+  test("a peer added while the hub runs is a tunnel on the next upgrade", () => {
+    const live = new LiveFederation({ name: "laptop", peers: [] });
+    const url = new URL("http://h/terminal?machine=air");
+    expect((terminalTunnelFor(url, live) as Response).status).toBe(404);
+    live.merge([{ name: "air", url: "http://127.0.0.1:1" }]);
+    expect(terminalTunnelFor(url, live)).toBeInstanceOf(TerminalTunnel);
   });
   test("any other name, empty included, is a 404", async () => {
     for (const q of ["machine=nowhere", "machine=", "machine=laptop"]) {

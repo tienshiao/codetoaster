@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import type { ProjectSettings } from "../../lib/xtmux/types";
 import { Checkbox } from "@/frontend/components/v2/Checkbox";
 import { Dialog } from "@/frontend/components/v2/Dialog";
-import { Select } from "@/frontend/components/v2/Select";
+import { Select, type SelectOption } from "@/frontend/components/v2/Select";
 import { TextInput } from "@/frontend/components/v2/TextInput";
 import { DirectoryBrowser, PathField } from "@/frontend/components/PathField";
 import { Textarea } from "@/frontend/components/v2/Textarea";
@@ -75,8 +75,44 @@ export interface ProjectDialogProps {
   onClose: () => void;
   /** One call for the whole form. The name and the path travel with the
    * settings because the server writes them together, and a split write is a
-   * way for half a form to land. */
-  onSubmit: (name: string, initialPath: string, settings: Partial<ProjectSettings>) => void;
+   * way for half a form to land. `machine` is the one it is on, absent for
+   * this one. */
+  onSubmit: (
+    name: string,
+    initialPath: string,
+    settings: Partial<ProjectSettings>,
+    machine: string | undefined,
+  ) => void;
+  /** The machine the project is on, or starts on for a new one (TASK-159.5).
+   * Its disk is the one browsed and its agents the ones offered. Absent is
+   * this machine. */
+  machine?: string;
+  /** The machines there are, when the page has peers: the picker is drawn
+   * only then, so a page with none shows the form it always did. */
+  machines?: MachineChoices;
+  /** An existing project stays where it is: the picker says which machine,
+   * and cannot move it. */
+  machineFixed?: boolean;
+}
+
+/** What the picker offers: this machine by its name, and each peer. */
+export interface MachineChoices {
+  self: string;
+  peers: readonly { name: string; online: boolean }[];
+}
+
+/** The picker's options. This machine is the empty value, which is what
+ * `machine` is for it everywhere else. A peer that is not answering is listed
+ * but cannot be chosen: a project sent to its socket would go nowhere. */
+function machineOptions({ self, peers }: MachineChoices): SelectOption[] {
+  return [
+    { value: "", label: self || "This machine" },
+    ...peers.map((p) => ({
+      value: p.name,
+      label: p.online ? p.name : `${p.name} · offline`,
+      disabled: !p.online,
+    })),
+  ];
 }
 
 /**
@@ -115,11 +151,20 @@ export function ProjectDialog({
   seedKey,
   onClose,
   onSubmit,
+  machine: initialMachine,
+  machines,
+  machineFixed = false,
 }: ProjectDialogProps) {
+  /** Which machine the form is about. Seeded on open with the rest; an
+   * existing project's never moves. */
+  const [machine, setMachine] = useState<string | undefined>(initialMachine);
+  const showMachines = machines !== undefined && machines.peers.length > 0;
+
   // The daemon's own list, not a constant: `profiles.json` can add one
   // (TASK-89.2), so a dialog offering a compiled-in set would refuse to show
-  // what a user configured.
-  const { data: profiles } = useProfiles();
+  // what a user configured. The chosen machine's daemon, since its tasks are
+  // the ones that will run on it.
+  const { data: profiles } = useProfiles(machine);
   // "Default (Claude Code)", and not "Claude Code" flat, because the registry
   // holds a profile *labelled* "Claude Code" — two rows reading identically is
   // a list the user has to guess at, however identical the two choices are in
@@ -169,6 +214,7 @@ export function ProjectDialog({
   if (seededFor !== openFor) {
     setSeededFor(openFor);
     if (open) {
+      setMachine(initialMachine);
       setName(initial.name);
       setPath(initial.path);
       setBrowsing(false);
@@ -213,7 +259,12 @@ export function ProjectDialog({
         onClose={() => setBrowsing(false)}
         className="max-w-md"
       >
-        <DirectoryBrowser initialPath={path} onSelectionChange={setPicked} onCommit={usePicked} />
+        <DirectoryBrowser
+          initialPath={path}
+          onSelectionChange={setPicked}
+          onCommit={usePicked}
+          machine={machine}
+        />
       </Dialog>
     );
   }
@@ -231,14 +282,19 @@ export function ProjectDialog({
         // Every field, every time: this is the whole form, so anything the
         // user cleared is meant to be cleared. Blank reaches the server as
         // "unset" rather than as an empty string.
-        onSubmit(name.trim(), path.trim(), {
-          defaultModel: model,
-          defaultProfile: shownProfile,
-          defaultBaseRef: baseRef,
-          worktreeDefault: hasRepo && worktreeDefault,
-          setupCommand,
-          worktreeCopy,
-        })
+        onSubmit(
+          name.trim(),
+          path.trim(),
+          {
+            defaultModel: model,
+            defaultProfile: shownProfile,
+            defaultBaseRef: baseRef,
+            worktreeDefault: hasRepo && worktreeDefault,
+            setupCommand,
+            worktreeCopy,
+          },
+          machine,
+        )
       }
       onClose={onClose}
     >
@@ -250,12 +306,34 @@ export function ProjectDialog({
         onChange={(e) => setName(e.target.value)}
         data-1p-ignore
       />
+      {/* Above the path, because it decides whose disk the path is on — and
+          so what Browse and the completions show. */}
+      {showMachines ? (
+        <Field label="Machine">
+          <Select
+            aria-label="Machine"
+            options={machineOptions(machines)}
+            value={machine ?? ""}
+            className="w-full"
+            disabled={machineFixed}
+            title={machineFixed ? "A project stays on the machine it was made on" : undefined}
+            onValueChange={(value) => {
+              setMachine(value === "" ? undefined : value);
+              // An agent picked from the last machine's list may be one this
+              // machine has never heard of; back to untouched, so the choice
+              // shown is read against this machine's list.
+              setProfile(null);
+            }}
+          />
+        </Field>
+      ) : null}
       <PathField
         id="project-path"
         label="Repository path"
         value={path}
         placeholder="~/projects/website"
         autoFocus={browsed}
+        machine={machine}
         onChange={setPath}
         onBrowse={() => {
           setPicked(null);

@@ -96,7 +96,9 @@ export function peerTarget(req: Request, peerName: string, peerUrl: string): URL
 
 type Fetch = (input: URL, init: RequestInit & { decompress?: boolean }) => Promise<Response>;
 
-/** One handler for every method: the route is a tunnel, not an API. */
+/** One handler for every method: the route is a tunnel, not an API. The peer
+ * is looked up per request, so one discovery adds while the daemon runs is
+ * reachable on the next. */
 export function proxyHandler(config: FederationConfig, fetchImpl: Fetch = fetch as Fetch) {
   return async (req: Request & { params: { machine: string } }): Promise<Response> => {
     const peer = findPeer(config, req.params.machine);
@@ -161,13 +163,16 @@ export function federationProxyRoutes(config: FederationConfig) {
 }
 
 /** Who is here, by name. URLs stay on the server: the browser addresses a
- * peer only through this daemon, so it has no use for one. */
+ * peer only through this daemon, so it has no use for one.
+ *
+ * Built per request, because the list is not fixed: Tailscale discovery adds
+ * to it while the daemon runs (TASK-159.5), and a browser told `machines`
+ * comes back here to learn what changed. */
 export function machinesRoutes(config: FederationConfig) {
-  const body = { self: config.name, peers: config.peers.map((peer) => ({ name: peer.name })) };
   return {
     "/api/machines": {
       GET() {
-        return Response.json(body);
+        return Response.json({ self: config.name, peers: config.peers.map((peer) => ({ name: peer.name })) });
       },
     },
   };

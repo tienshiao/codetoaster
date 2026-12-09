@@ -587,15 +587,21 @@ test("creating a project reports name and path, and only once submitted", () => 
 
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
   // The whole form, the same shape editing a project sends (TASK-81): untouched
-  // defaults travel as blank, which the server normalizes to NULL columns.
-  expect(onCreate).toHaveBeenCalledWith("Website", "~/projects/website", {
-    defaultModel: "",
-    defaultProfile: "",
-    defaultBaseRef: "",
-    worktreeDefault: false,
-    setupCommand: "",
-    worktreeCopy: "",
-  });
+  // defaults travel as blank, which the server normalizes to NULL columns. On
+  // this machine: with no peers there is no machine to choose (TASK-159.5).
+  expect(onCreate).toHaveBeenCalledWith(
+    "Website",
+    "~/projects/website",
+    {
+      defaultModel: "",
+      defaultProfile: "",
+      defaultBaseRef: "",
+      worktreeDefault: false,
+      setupCommand: "",
+      worktreeCopy: "",
+    },
+    undefined,
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 

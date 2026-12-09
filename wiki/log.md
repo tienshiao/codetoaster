@@ -1,5 +1,8 @@
 # Wiki Update Log
 
+## 2026-12-09
+* **Update**: [Federation across machines](/modules/federation.md) for TASK-159.5: the symmetric layout, one `peers.json` for every machine (a self entry is skipped, matched by name or by address and port), Tailscale discovery (same-user devices only, found peers kept across restarts and forgotten after three readings without them) and its self-rename, the live peer list and its `machines` frame, project roots and keys that carry the machine, creating projects and tasks on a chosen machine, and Reveal in Finder hidden for peers.
+
 ## 2026-12-06
 * **Creation**: [Federation across machines](/modules/federation.md) for TASK-159: `peers.json` and the machine name, the `/api/m/<peer>/` proxy and what headers it drops, the `/terminal?machine=` tunnel and its close codes, one socket and router per machine with `MachineScope`, per-machine task slices, the non-unique `general` project id, offline peers, and the trust model left to TASK-160.
 

@@ -83,10 +83,11 @@ export function AgentPane({
   const { tasks, resumeTask } = useTasks();
   const { attach, detach, resize, send, isConnected } = usePty();
   // Only for the label in the restart strip. The daemon's configuration, read
-  // once and cached forever, so this costs nothing per pane.
-  const { data: profiles } = useProfiles();
-
+  // once and cached forever, so this costs nothing per pane. The task's own
+  // machine's, whose configuration it runs under.
   const task = tasks.find((t) => t.id === taskId);
+  const { data: profiles } = useProfiles(task?.machine);
+
   const ptyId = task?.ptyId ?? null;
   const drop = useTerminalDrop(taskId, ptyId);
   const suspended = task?.lifecycle === "suspended";

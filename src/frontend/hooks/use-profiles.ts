@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ProfileCapabilities } from "../../lib/agent/profile";
+import { apiBase } from "../machines";
 
 /** One row of `GET /api/profiles`: what to call an agent, and what to stop
  * asking it for. The templates stay on the server — the client's business with
@@ -11,8 +12,8 @@ export interface ProfileSummary {
   capabilities: ProfileCapabilities;
 }
 
-async function fetchProfiles(): Promise<ProfileSummary[]> {
-  const res = await fetch("/api/profiles");
+async function fetchProfiles(machine: string | undefined): Promise<ProfileSummary[]> {
+  const res = await fetch(`${apiBase(machine)}/profiles`);
   if (!res.ok) throw new Error("Failed to fetch agent profiles");
   return res.json();
 }
@@ -29,11 +30,14 @@ async function fetchProfiles(): Promise<ProfileSummary[]> {
  * profile name until the list can say better) and disables nothing, which
  * is the honest reading of "we have not been told yet" — and is also what the
  * request already means, since an absent field is what the unset choice sends.
+ *
+ * Per machine (TASK-159.5): each daemon has its own `profiles.json`, and a
+ * task started on a peer runs on what the peer has. Absent is this machine.
  */
-export function useProfiles() {
+export function useProfiles(machine?: string) {
   return useQuery({
-    queryKey: ["profiles"],
-    queryFn: fetchProfiles,
+    queryKey: ["profiles", machine ?? null],
+    queryFn: () => fetchProfiles(machine),
     staleTime: Infinity,
   });
 }

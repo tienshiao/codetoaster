@@ -137,16 +137,29 @@ export function PtyProvider({ children }: { children: ReactNode }) {
   // A failure is retried rather than read as "no peers": the store does not
   // sweep stored layouts, and a deep link does not give up on a task, until
   // the list is known.
+  //
+  // Latest wins. A `machines` frame can ask while a connect's ask is still in
+  // flight, and an older answer landing after a newer one would close the
+  // socket of a peer the newer one had just named. An older answer is still
+  // taken when nothing newer has been, so a newer ask that fails does not
+  // throw away the list an older one brought; only the latest ask retries.
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const askRef = useRef(0);
+  const appliedRef = useRef(0);
   const refreshMachines = useCallback(async () => {
     if (retryRef.current !== null) clearTimeout(retryRef.current);
     retryRef.current = null;
+    const ask = ++askRef.current;
     const list = await fetchMachines();
     if (!mountedRef.current) return;
     if (!list) {
-      retryRef.current = setTimeout(() => void refreshMachines(), MACHINES_RETRY_MS);
+      if (ask === askRef.current) {
+        retryRef.current = setTimeout(() => void refreshMachines(), MACHINES_RETRY_MS);
+      }
       return;
     }
+    if (ask < appliedRef.current) return;
+    appliedRef.current = ask;
     setMachines((prev) => (sameList(prev, list) ? prev : list));
   }, []);
 
@@ -165,6 +178,15 @@ export function PtyProvider({ children }: { children: ReactNode }) {
         url: terminalUrl(key),
         healthyOnOpen: key === undefined,
         onMessage: (message) => {
+          // This daemon's peer list changed while it ran — discovery found a
+          // machine, or lost one (TASK-159.5) — so ask for it again, and the
+          // peers effect below opens or closes the sockets it names. Only
+          // ours: a peer's list is the peer's business, and the hub's own is
+          // the only one this page draws.
+          if (message.type === "machines") {
+            if (key === undefined) void refreshMachines();
+            return;
+          }
           entry.router.route(message);
           // The first proof a peer is really there (see `healthyOnOpen`), and
           // so when its terminals may attach: going by the open, every pane

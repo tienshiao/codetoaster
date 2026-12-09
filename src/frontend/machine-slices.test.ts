@@ -153,7 +153,7 @@ test("with several machines, a list whose own inputs did not change keeps its id
   expect(mergeSlices([undefined, "box"], third, after).tasks.map((t) => t.id)).toEqual(["a"]);
 });
 
-test("peer ids are named; a project id this machine also has stays local", () => {
+test("peer task ids are named, archived ones too; projects are not, their ids repeat", () => {
   const all = slices([
     [undefined, { projects: [project("general")] }],
     [
@@ -170,7 +170,7 @@ test("peer ids are named; a project id this machine also has stays local", () =>
     ["t2", "box"],
     ["t3", "box"],
   ]);
-  expect([...ids.projects]).toEqual([["p2", "box"]]);
+  expect(Object.keys(ids)).toEqual(["tasks"]);
 });
 
 test("a peer is settled once it has answered or failed, online only while loaded", () => {

@@ -1,8 +1,11 @@
-import { test, expect, vi, beforeEach } from "vitest";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { test, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ReactNode } from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ProjectInfo, TaskInfo } from "@/lib/xtmux/types";
 import type { MachineProject, MachineTask, PeerState } from "./TaskContext";
 import { resetSidebarState } from "./sidebar-store";
+import { openSelect, selectValue } from "../../test/v2-select";
 
 /**
  * The sidebar with more than one machine (TASK-159.4): every row and project
@@ -66,6 +69,9 @@ const stubs = vi.hoisted(() => ({
   projects: [] as MachineProject[],
   peers: [] as PeerState[],
   deleteProject: vi.fn(),
+  createProject: vi.fn(),
+  updateProject: vi.fn(),
+  onNewTask: vi.fn(),
 }));
 
 vi.mock("@/frontend/TaskContext", () => ({
@@ -82,8 +88,8 @@ vi.mock("@/frontend/TaskContext", () => ({
     unarchivePreview: vi.fn(),
     unarchiveTask: vi.fn(),
     deleteUnclaimedWorktree: vi.fn(),
-    createProject: vi.fn(),
-    updateProject: vi.fn(),
+    createProject: stubs.createProject,
+    updateProject: stubs.updateProject,
     deleteProject: stubs.deleteProject,
     self: "laptop",
     peers: stubs.peers,
@@ -96,15 +102,29 @@ type SidebarProps = Required<import("./components/TaskSidebar").TaskSidebarProps
 
 function mount(): SidebarProps {
   const view = renderHook(() =>
-    useTaskSidebar({ selectedTaskId: null, onSelectTask: vi.fn(), onNewTask: vi.fn() }),
+    useTaskSidebar({ selectedTaskId: null, onSelectTask: vi.fn(), onNewTask: stubs.onNewTask }),
   );
   return view.result.current as SidebarProps;
 }
 
+/** Every machine answers the dialogs' reads: no agents, an empty folder. */
+const fetchStub = vi.fn(async (url: string) =>
+  Response.json(
+    String(url).includes("/profiles") ? [] : { parent: "/", directories: [], home: "/home/u" },
+  ),
+);
+
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
   resetSidebarState();
   localStorage.clear();
+  fetchStub.mockClear();
+  vi.stubGlobal("fetch", fetchStub);
   stubs.deleteProject.mockReset();
+  stubs.createProject.mockReset();
+  stubs.updateProject.mockReset();
+  stubs.onNewTask.mockReset();
   stubs.tasks = [task("a"), task("b", { machine: "box", rankAt: -1 })];
   stubs.projects = [project("general"), project("general", "box")];
   stubs.peers = [{ name: "box", online: true, settled: true }];
@@ -145,19 +165,104 @@ test("an offline peer's rows and header stay, marked", () => {
   expect(state.groups.find((g) => g.id === "general@box")).toMatchObject({ offline: true });
 });
 
-test("a peer's project offers only a delete, sent to its machine", () => {
+/** The project dialogs fetch the chosen machine's agents and directories, so
+ * the actions render under a query client with `fetch` answering both. */
+function renderActions(node: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+}
+
+function asked(): string[] {
+  return (fetchStub.mock.calls as unknown as [string][]).map(([url]) => String(url));
+}
+
+test("a peer's project is started in, configured and deleted on its own machine", async () => {
   stubs.projects = [project("general"), project("p2", "box")];
   stubs.tasks = [task("b", { machine: "box", projectId: "p2" })];
   const state = mount();
   const peerGroup = state.groups.find((g) => g.id === "p2@box")!;
-  render(<>{peerGroup.actions}</>);
+  renderActions(<>{peerGroup.actions}</>);
 
-  // The settings dialog browses this machine's disk and the composer starts
-  // tasks here, so neither is offered for a peer's project yet.
-  expect(screen.queryByRole("button", { name: "New task in p2" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "p2 settings" })).toBeNull();
+  // New task names the project by its key, so the composer finds box's p2
+  // and not some other machine's project of the same id.
+  act(() => screen.getByRole("button", { name: "New task in p2" }).click());
+  expect(stubs.onNewTask).toHaveBeenCalledWith({ projectId: "p2@box" });
+
+  // Settings open on box: its agents are the ones offered, and the dialog
+  // says where the project is without offering to move it.
+  act(() => screen.getByRole("button", { name: "p2 settings" }).click());
+  await waitFor(() => expect(asked()).toContain("/api/m/box/profiles"));
+  expect(asked()).not.toContain("/api/profiles");
+  expect(selectValue("Machine")).toBe("box");
+  expect(screen.getByRole("combobox", { name: "Machine" }).hasAttribute("disabled")).toBe(true);
+  act(() => screen.getByRole("button", { name: "Save" }).click());
+  expect(stubs.updateProject).toHaveBeenCalledTimes(1);
+  expect(stubs.updateProject.mock.calls[0]![0]).toBe("p2");
+  expect(stubs.updateProject.mock.calls[0]![4]).toBe("box");
 
   act(() => screen.getByRole("button", { name: "Delete p2" }).click());
   act(() => screen.getByRole("button", { name: "Delete" }).click());
   expect(stubs.deleteProject).toHaveBeenCalledWith("p2", "box");
+});
+
+test("a project on a peer that is not answering offers only a delete", () => {
+  stubs.peers = [{ name: "box", online: false, settled: true }];
+  stubs.projects = [project("general"), project("p2", "box")];
+  stubs.tasks = [task("b", { machine: "box", projectId: "p2" })];
+  const state = mount();
+  renderActions(<>{state.groups.find((g) => g.id === "p2@box")!.actions}</>);
+
+  expect(screen.queryByRole("button", { name: "New task in p2" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "p2 settings" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete p2" })).toBeTruthy();
+});
+
+test("a new project can be made on a peer, whose disk is the one browsed", async () => {
+  stubs.peers = [
+    { name: "box", online: true, settled: true },
+    { name: "studio", online: false, settled: true },
+  ];
+  const state = mount();
+  renderActions(<>{state.headerActions}</>);
+  act(() => screen.getByRole("button", { name: "New project" }).click());
+
+  // This machine first, by its name; a peer that is not answering is listed
+  // but cannot be chosen.
+  expect(selectValue("Machine")).toBe("laptop");
+  openSelect("Machine");
+  expect(screen.getByRole("option", { name: "studio · offline" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  fireEvent.click(screen.getByRole("option", { name: "box" }));
+  expect(selectValue("Machine")).toBe("box");
+  await waitFor(() => expect(asked()).toContain("/api/m/box/profiles"));
+
+  // Browsing lists box's folders, not this machine's.
+  act(() => screen.getByRole("button", { name: "Browse" }).click());
+  await waitFor(() =>
+    expect(asked()).toContain("/api/m/box/directories?path=%2F&all=1"),
+  );
+  expect(asked().some((url) => url.startsWith("/api/directories"))).toBe(false);
+  act(() => screen.getByRole("button", { name: "Cancel" }).click());
+
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Site" } });
+  act(() => screen.getByRole("button", { name: "Create" }).click());
+  expect(stubs.createProject).toHaveBeenCalledTimes(1);
+  expect(stubs.createProject.mock.calls[0]!.slice(0, 2)).toEqual(["Site", ""]);
+  expect(stubs.createProject.mock.calls[0]![3]).toBe("box");
+});
+
+test("with no peers the project dialog asks nothing about machines", () => {
+  stubs.tasks = [task("a")];
+  stubs.projects = [project("general")];
+  stubs.peers = [];
+  const state = mount();
+  renderActions(<>{state.headerActions}</>);
+  act(() => screen.getByRole("button", { name: "New project" }).click());
+
+  expect(screen.queryByRole("combobox", { name: "Machine" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Site" } });
+  act(() => screen.getByRole("button", { name: "Create" }).click());
+  expect(stubs.createProject.mock.calls[0]![3]).toBeUndefined();
+  expect(asked().every((url) => !url.startsWith("/api/m/"))).toBe(true);
 });

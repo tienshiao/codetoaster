@@ -59,7 +59,10 @@ export interface ComposerDraft {
   prompt: string;
   /** The selected project, or `""` before anything chose one — which the
    * composer resolves to the first project in the list, as it does for an id
-   * naming a project that no longer exists. */
+   * naming a project that no longer exists.
+   *
+   * A `projectKey` (TASK-159.5): the bare id for this machine's project, and
+   * `<id>@<machine>` for a peer's, whose `general` is not ours. */
   projectId: string;
   /** Overrides. `null` is "untouched": the chip shows the project's own
    * column, and nothing about it goes on the wire. */

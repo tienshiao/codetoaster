@@ -400,6 +400,32 @@ const migrations: Migration[] = [
       db.run("DROP INDEX IF EXISTS tasks_by_recency");
     },
   },
+  {
+    // The peers Tailscale discovery found (TASK-159.5), so a restart lists
+    // them at once rather than after the first sweep re-finds them — or never,
+    // for one asleep when the daemon comes up. The browser takes the machine
+    // list as complete and sweeps away the layouts and deep links of every
+    // machine missing from it, so a peer that blinks out across a restart costs
+    // the user their tabs on it.
+    //
+    // The DNS name and every tailnet address are kept beside the URL because
+    // a peer listed in peers.json wins over a found one by being the same
+    // machine, and the file may name it by either; with only the URL's IPv4 a
+    // restart could not tell, and would list the one machine twice.
+    // `addresses` is a JSON array.
+    name: "011_discovered_peers",
+    up(db) {
+      db.run(`
+        CREATE TABLE IF NOT EXISTS discovered_peers (
+          name       TEXT PRIMARY KEY,
+          url        TEXT NOT NULL,
+          dns_name   TEXT NOT NULL,
+          addresses  TEXT NOT NULL DEFAULT '[]',
+          found_at   INTEGER NOT NULL
+        )
+      `);
+    },
+  },
 ];
 
 // ALTER TABLE ADD COLUMN is not idempotent, and applied_migrations is the only

@@ -137,6 +137,9 @@ export function TaskShell({
   const composerProject = useComposerProject();
   const browsableProject = taskId ? null : composerProject?.initialPath ? composerProject : null;
   const browsableProjectId = browsableProject?.id;
+  // A peer's project is browsed on the peer, and under a root of its own
+  // (TASK-159.5): its `general` is not ours.
+  const browsableMachine = browsableProject?.machine;
   const root = useMemo<RepoRoot | null>(
     () =>
       taskId
@@ -144,9 +147,9 @@ export function TaskShell({
           ? null
           : taskRoot(taskId)
         : browsableProjectId
-          ? projectRoot(browsableProjectId)
+          ? projectRoot(browsableProjectId, browsableMachine)
           : null,
-    [taskId, resolving, browsableProjectId],
+    [taskId, resolving, browsableProjectId, browsableMachine],
   );
   // At the composer, the branch the chosen project's checkout is on (TASK-137):
   // what a task without a worktree runs on, and what one with a worktree
@@ -369,8 +372,9 @@ export function TaskShell({
   //
   // The registry's label, falling back to the name the row carries: a task
   // outlives a `profiles.json` edit, so the name may be one nothing answers to
-  // any more, and printing it is better than printing nothing.
-  const { data: profiles } = useProfiles();
+  // any more, and printing it is better than printing nothing. The task's own
+  // machine's registry, since a peer's `profiles.json` is its own.
+  const { data: profiles } = useProfiles(selected?.machine);
   const profileLabel =
     selected && selected.profile !== DEFAULT_PROFILE
       ? (profiles?.find((p) => p.name === selected.profile)?.label ?? selected.profile)

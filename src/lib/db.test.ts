@@ -339,6 +339,31 @@ describe("010_tasks_rank_at", () => {
   });
 });
 
+describe("011_discovered_peers", () => {
+  test("adds the table to a database that predates it, and a rerun keeps its rows", () => {
+    const db = new Database(":memory:");
+    applyMigrations(db);
+    db.run("DROP TABLE discovered_peers");
+    db.run("DELETE FROM applied_migrations WHERE name = '011_discovered_peers'");
+
+    applyMigrations(db);
+    expect(columnNames(db, "discovered_peers")).toEqual(
+      new Set(["name", "url", "dns_name", "addresses", "found_at"]),
+    );
+    db.run(
+      "INSERT INTO discovered_peers (name, url, dns_name, found_at) VALUES ('studio', 'http://100.64.0.2:4000', 'studio.example.ts.net', 1)",
+    );
+
+    // A lost applied_migrations row must not wedge the start, nor empty the
+    // table.
+    db.run("DELETE FROM applied_migrations WHERE name = '011_discovered_peers'");
+    applyMigrations(db);
+    expect(db.query("SELECT name, addresses FROM discovered_peers").all()).toEqual([
+      { name: "studio", addresses: "[]" },
+    ]);
+  });
+});
+
 describe("initDatabase", () => {
   test("creates the directory, migrates, and is idempotent across opens", () => {
     const dbPath = tempDbPath();
@@ -363,6 +388,7 @@ describe("initDatabase", () => {
       "008_tasks_agent_profile",
       "009_projects_default_profile",
       "010_tasks_rank_at",
+      "011_discovered_peers",
     ]);
     db.close();
   });

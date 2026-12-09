@@ -32,9 +32,11 @@ import { dirname } from "node:path";
 import { watchPool } from "./lib/tasks/watch-pool";
 import { cacheStats as highlightCacheStats } from "./lib/highlight/cache";
 import { startSymbolSweep, symbolStoreStats } from "./lib/symbols/store";
-import { initDatabase } from "./lib/db";
+import { getDatabase, initDatabase } from "./lib/db";
 import { loadProfiles, profilesPath } from "./lib/agent/profiles";
-import { loadFederation, peersPath } from "./lib/federation/peers";
+import { LiveFederation, loadFederation, peersPath, wireMachinesBroadcast } from "./lib/federation/peers";
+import { TailscaleDiscovery, restoreFoundPeers } from "./lib/federation/discovery";
+import { dbDiscoveredPeerStore } from "./lib/federation/discovered-store";
 import { terminalTunnelFor } from "./lib/federation/tunnel";
 import { federationProxyRoutes, machinesRoutes } from "./api/federation";
 import {
@@ -137,15 +139,45 @@ export function startServer(options?: ServerOptions) {
   // Beside the profiles and for the same reason: a peers.json that does not
   // parse fails the start, naming the file, rather than leaving a machine
   // missing from the sidebar with nothing to say why.
+  //
+  // The requested port is what an entry for this machine in a shared file
+  // names (TASK-159.5). `--port 0` has none yet, and then only the entry's
+  // name can say it is this machine.
   const federationPath = options?.peersPath ?? peersPath();
-  const federation = loadFederation(federationPath, undefined, options?.peersPath !== undefined);
-  if (federation.peers.length > 0) {
+  const federation = new LiveFederation(
+    loadFederation(federationPath, undefined, options?.peersPath !== undefined, { port: PORT }),
+  );
+  wireMachinesBroadcast(federation, taskManager);
+  if (federation.peers.length > 0 || federation.tailscale) {
     const n = federation.peers.length;
+    const listed =
+      n > 0
+        ? ` with ${n} peer${n === 1 ? "" : "s"} from ${federationPath}: ` +
+          federation.peers.map((p) => `${p.name} (${p.url})`).join(", ")
+        : ` from ${federationPath}`;
     console.log(
-      `Federating as "${federation.name}" with ${n} peer${n === 1 ? "" : "s"} from ${federationPath}: ` +
-        federation.peers.map((p) => `${p.name} (${p.url})`).join(", "),
+      `Federating as "${federation.name}"${listed}` +
+        (federation.tailscale ? `; discovering ${n > 0 ? "more " : ""}peers on Tailscale` : ""),
     );
   }
+  // The peers discovery found before this restart, back in the list before
+  // anything is served (TASK-159.5): a browser reconnecting now takes the list
+  // as complete, and would drop its tabs on any machine missing from it until
+  // the first sweep re-found it — or for good, if it is asleep. After the line
+  // above, which is about the file. With discovery off the rows are left alone,
+  // neither listed nor deleted, for when it is turned back on.
+  const foundPeers = federation.tailscale ? dbDiscoveredPeerStore(getDatabase()) : undefined;
+  if (foundPeers) {
+    const restored = restoreFoundPeers(federation, foundPeers);
+    if (restored.length > 0) {
+      console.log(
+        `Listing ${restored.length} peer${restored.length === 1 ? "" : "s"} found on Tailscale before: ` +
+          restored.map((p) => `${p.name} (${p.url})`).join(", "),
+      );
+    }
+  }
+  // Started once the daemon is listening, below.
+  let discovery: TailscaleDiscovery | undefined;
   taskManager.loadProjects();
   // Every `live` row is a lie at boot: the PTYs died with the previous daemon
   // (§5.5). Suspending them is the whole of what a restart needs.
@@ -353,6 +385,7 @@ export function startServer(options?: ServerOptions) {
           taskManager.stopWatchers();
           memorySampler.stop();
           loadSampler.stop();
+          discovery?.stop();
           stopSymbolSweep();
           setTimeout(() => {
             // `finally`, so a tick that somehow rejected still lets the daemon
@@ -444,6 +477,18 @@ export function startServer(options?: ServerOptions) {
     hostname: HOSTNAME,
     allowedHosts: options?.allowedHosts,
   });
+
+  // Tailscale discovery (TASK-159.5), once the daemon is listening: its first
+  // sweep runs a CLI and pings the tailnet, which the start must not wait on,
+  // and the other daemons' port defaults to this one's, which `--port 0` only
+  // knows now.
+  if (federation.tailscale) {
+    discovery = new TailscaleDiscovery(federation, {
+      port: federation.tailscale.port ?? server.port ?? PORT,
+      store: foundPeers,
+    });
+    discovery.start();
+  }
 
   return server;
 }

@@ -1,15 +1,18 @@
 ---
 type: Module
 title: Federation across machines
-description: One daemon (the hub) shows and drives the tasks of other daemons (peers) listed in ~/.codetoaster/peers.json; the hub is a protocol-blind tunnel (HTTP under /api/m/<peer>/, sockets at /terminal?machine=<peer>) and the browser opens one socket per machine and merges the task lists.
+description: One daemon (the hub) shows and drives the tasks of other daemons (peers) listed in ~/.codetoaster/peers.json or found on the tailnet, and creates work on any of them; the hub is a protocol-blind tunnel (HTTP under /api/m/<peer>/, sockets at /terminal?machine=<peer>) and the browser opens one socket per machine and merges the task lists.
 tags: [federation, remote, websocket, api, frontend, backend, multi-client]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-06T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
 sources:
   - id: peers
     resource: ../../src/lib/federation/peers.ts
     title: src/lib/federation/peers.ts
+  - id: discovery
+    resource: ../../src/lib/federation/discovery.ts
+    title: src/lib/federation/discovery.ts
   - id: proxy
     resource: ../../src/api/federation.ts
     title: src/api/federation.ts
@@ -42,21 +45,58 @@ with no peers configured nothing changes, and no machine label is drawn.[^task-1
 ## Configuration
 
 `~/.codetoaster/peers.json` (or `--peers <path>`), read once at boot beside
-`profiles.json`. A file that does not parse, or names a peer badly, twice, or
-the same as this machine, fails the start naming the problem.[^peers] Only the
+`profiles.json`. A file that does not parse, has an unknown key, or names a
+peer badly or twice fails the start naming the problem.[^peers] Only the
 default path may be absent (federation off); a `--peers` path that does not
 exist fails the start too. A peer may not be named `.` or `..`: the name is a
 path segment in `/api/m/<name>/`, and a dot-segment folds away into this
 machine's own `/api/`.
 
 ```json
-{ "name": "laptop", "peers": [{ "name": "studio", "url": "http://studio.tailnet.ts.net:4000" }] }
+{ "name": "laptop", "peers": [{ "name": "studio", "url": "http://100.64.0.7:4000" }] }
 ```
 
 `name` is this machine's label and defaults to the host name without `.local`.
 Each peer must accept the Host in its URL: IP literals always pass its origin
-guard, and a host name needs that peer's `--allowed-host`. Only the hub needs
-federation code; peers run unmodified.
+guard, and a host name needs that peer's `--allowed-host`. A peer must also
+listen beyond loopback (`--host`). Peers need no federation code of their own.
+
+There is no fixed hub: the intended layout for a few machines is symmetric,
+each daemon listing the others, so a browser always talks to the machine it is
+on and reaches each other machine in one hop.
+
+**One file for every machine.** An entry that *is* this machine is skipped, not
+refused: one whose name matches this machine's, or whose URL is an IP literal
+of one of this machine's own addresses at this daemon's port. With no
+top-level `name`, the entry matched by address names this machine. Two entries
+that are both this machine fail the start. So the same file, listing every
+machine by its tailnet IP, can be copied everywhere.
+
+**Tailscale discovery.** `"tailscale": true` (or `{ "port": n }`, default this
+daemon's port; `false` is off) adds peers found on the tailnet.[^discovery]
+Every 30s the daemon runs `tailscale status --json` (from
+`CODETOASTER_TAILSCALE_BIN`, `PATH`, or the macOS app bundle), takes the online
+`Peer` nodes owned by the same Tailscale user as `Self` (`UserID`; never a
+`ShareeNode`) that have an IPv4, and pings `http://<ipv4>:<port>/api/ping`. A
+node that answers is a peer named by its MagicDNS label and reached by IP, so
+no `--allowed-host` is needed. Listed peers win a name or address clash. A
+moved peer is re-pinged at its new address first. When this machine's name
+came from the host name, discovery renames it to its own MagicDNS label, so
+every machine calls it the same thing. Discovery that cannot run logs its
+reason once and leaves listed peers working.
+
+Found peers are kept in the database (`discovered_peers`) and listed again at
+the next boot before any sweep, shown offline until they answer. Otherwise a
+restart would list them only once re-found, and a browser reading the shorter
+list as complete would drop the stored layouts of their tasks. A found peer is
+forgotten only when no node of its name, online or not, has been on the
+tailnet for three successful readings in a row: one reading taken before
+`tailscaled` has its netmap must not forget everything.
+
+The peer list is therefore live (`LiveFederation`): the proxy, the tunnel and
+`/api/machines` read it per request, and a change sends a bare
+`{ type: "machines" }` frame to this daemon's own socket clients, which ask
+`/api/machines` again.
 
 ## The hub is a tunnel
 
@@ -88,11 +128,21 @@ per machine, stamps peer rows with `machine`, and merges them by recency
 (which assumes the machines' clocks roughly agree).[^slices] The local machine
 is `undefined` throughout, so the no-peers path is the old one.
 
-`rootApi` and the task routes prefix `/api/m/<peer>` by looking the task or
-project id up in a small registry.[^machines] Task and PTY ids are UUIDs, but
-project ids are not unique across machines: every daemon has `general`. A peer
-project id that matches a local one maps to local, and project actions name
-their machine explicitly.
+Task and PTY ids are UUIDs, so a task's machine is looked up by id in a small
+registry. Project ids are not unique across machines (every daemon has
+`general`), so a project always carries its machine:[^machines]
+`projectRoot(id, machine)`, a root id of `project:<id>@<machine>` for a peer
+and the unchanged `project:<id>` locally (stored view state needs no
+migration), and a project key `<id>@<machine>` in the composer's selection and
+`?project=`. `rootApi` prefixes `/api/m/<peer>` from the root.
+
+Creating work happens on the chosen machine. The project dialog has a machine
+picker when there are peers (offline ones cannot be chosen; locked when
+editing) and browses that machine's directories. The composer lists every
+machine's projects as `name · machine` and creates the task, fetches agent
+profiles, `@` paths and uploads on the project's machine. Reveal in Finder is
+hidden for a peer's task or project, since it would open Finder on the other
+machine's screen. An offline peer's project keeps only Delete.
 
 A peer that drops keeps its rows, dimmed and marked offline; its next snapshot
 replaces them. Its `load` frames are ignored, so the rail meters stay this
@@ -104,9 +154,12 @@ The tunnel adds no authentication and inherits the daemons' model: anything
 that can reach a daemon's port can drive it, because the origin guard only
 stops browser pages, and a request with no `Origin` passes. Through the proxy
 a browser on the hub reaches every route of every peer. Authentication is
-TASK-160.[^task-160]
+TASK-160.[^task-160] Discovery adopts only the same Tailscale user's devices,
+so on a tailnet shared by several users another user's daemon is not found
+(it can still be reached directly, as before).
 
 [^peers]: src/lib/federation/peers.ts
+[^discovery]: src/lib/federation/discovery.ts
 [^proxy]: src/api/federation.ts
 [^tunnel]: src/lib/federation/tunnel.ts
 [^machines]: src/frontend/machines.ts

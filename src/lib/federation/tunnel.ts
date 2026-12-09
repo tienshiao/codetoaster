@@ -156,7 +156,8 @@ export class TerminalTunnel {
 /** What `/terminal` does with a `machine` parameter: nothing when there is
  * none (the local socket), a tunnel for a configured peer, and a 404 for any
  * other name — including an empty one, which is a broken link and not a
- * request for this machine. */
+ * request for this machine. Looked up per upgrade, so a peer discovery adds
+ * while the daemon runs can be tunnelled to at once. */
 export function terminalTunnelFor(url: URL, config: FederationConfig): TerminalTunnel | Response | undefined {
   const machine = url.searchParams.get("machine");
   if (machine === null) return undefined;

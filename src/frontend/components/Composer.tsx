@@ -11,7 +11,13 @@ import {
 } from "react";
 import { CornerDownLeft, Folder, GitBranch, Paperclip, Upload } from "lucide-react";
 import { useTasks } from "@/frontend/TaskContext";
-import { onThisMachine } from "@/frontend/machines";
+import {
+  awaitingPeerProject,
+  findProjectByKey,
+  machineLabel,
+  projectKey,
+  resolveProjectKey,
+} from "@/frontend/machines";
 import {
   addComposerAttachments,
   applyComposerUrlProject,
@@ -116,17 +122,47 @@ export interface ComposerProps {
  * after a detour through a plain `/` — is not a move and clears nothing.
  */
 export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) {
-  const { projects: every, createTask } = useTasks();
-  // This machine's projects: a task is started here until the composer can
-  // choose a machine (TASK-159.5), and every daemon's `general` shares one id.
-  const projects = useMemo(() => onThisMachine(every), [every]);
+  // Every machine's projects (TASK-159.5). Each is named in the draft, the
+  // select and `?project=` by its `projectKey`, because every daemon's
+  // `general` shares one id; with no peers the key is the bare id it always
+  // was.
+  const { projects, createTask, peers, self, machinesKnown } = useTasks();
   const openTask = useOpenTask();
   const isMobile = useIsMobile();
-  // What this daemon can actually run a task on, rather than a list compiled
+
+  // The list arrives over the socket, so there is a first render with no
+  // projects at all and the selection has to survive it: an id held from before
+  // a project was deleted elsewhere is no longer a choice either — and neither
+  // is a `?project=` naming one that never existed, which lands here too.
+  const project = useComposerProject();
+  // Where the task will run: the chosen project's machine, absent for this
+  // one. Everything machine-local below asks it — the agents, the `@` paths,
+  // the uploads — and the create goes there.
+  const machine = project?.machine;
+
+  // What that daemon can actually run a task on, rather than a list compiled
   // in: `profiles.json` can add one (TASK-89.2). Undefined until it lands, and
   // the options below are the unset choice alone for that first frame — which
   // is what the control already holds and what an untouched submit sends.
-  const { data: profiles } = useProfiles();
+  const { data: profiles } = useProfiles(machine);
+
+  // Named by machine only once there are peers, the way the sidebar names
+  // them, and in the label itself: the trigger shows the label alone, and two
+  // rows reading "General" are a guess. A project on a peer that is not
+  // answering stays listed but cannot be picked — nothing could start there.
+  const federated = peers.length > 0;
+  const projectOptions = useMemo(() => {
+    const offline = new Set(peers.filter((p) => !p.online).map((p) => p.name));
+    return projects.map((p) => {
+      const where = machineLabel(p.machine, self, federated);
+      const down = p.machine !== undefined && offline.has(p.machine);
+      return {
+        value: projectKey(p.id, p.machine),
+        label: where ? `${p.name} · ${down ? `${where} · offline` : where}` : p.name,
+        disabled: down,
+      };
+    });
+  }, [projects, peers, self, federated]);
 
   const draft = useSyncExternalStore(subscribeComposerDraft, getComposerDraft, getComposerDraft);
   // In the draft and not here, because the submit outlives this: it awaits an
@@ -167,12 +203,6 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
 
   const setPrompt = useCallback((value: string) => patchComposerDraft({ prompt: value }), []);
 
-  // The list arrives over the socket, so there is a first render with no
-  // projects at all and the selection has to survive it: an id held from before
-  // a project was deleted elsewhere is no longer a choice either — and neither
-  // is a `?project=` naming one that never existed, which lands here too.
-  const project = useComposerProject();
-
   // Written back when the two differ, which is the draft naming nothing yet or
   // naming a project that is gone. Recorded as a move so the overrides set
   // against the project that was deleted — a base ref that only it had — are
@@ -180,11 +210,21 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
   // this render's snapshot: the address effect above may just have moved the
   // project in the same commit, and a settle against the snapshot would move
   // it back. A layout effect for the reason the address effect is one.
+  //
+  // Except for a peer's project whose machine has not answered yet: its list
+  // is still on the way, and settling now would replace the choice before it
+  // could be honoured (`awaitingPeerProject`).
   useLayoutEffect(() => {
     const live = getComposerDraft();
-    const resolved = projects.find((p) => p.id === live.projectId) ?? projects[0];
-    if (resolved) setComposerDraftProject(resolved.id);
-  }, [projects, draft.projectId]);
+    if (
+      !findProjectByKey(projects, live.projectId) &&
+      awaitingPeerProject(live.projectId, peers, machinesKnown)
+    ) {
+      return;
+    }
+    const resolved = resolveProjectKey(projects, live.projectId);
+    if (resolved) setComposerDraftProject(projectKey(resolved.id, resolved.machine));
+  }, [projects, peers, machinesKnown, draft.projectId]);
 
   // The agent options, from the fetched list. The empty choice says what it
   // resolves to rather than a bare "Project default" nobody can remember
@@ -257,13 +297,27 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
     onValue: setPrompt,
     textarea: promptRef,
     projectId: project?.initialPath ? project.id : undefined,
+    machine,
   });
 
   // Nothing typed is still a task (TASK-107): the project, agent and worktree
   // are chosen here, and the conversation starts in the agent's terminal. What
   // it needs is a project — absent only before the list lands, when ⌘⏎ would
   // otherwise send no project at all.
-  const canSubmit = project != null && !submitting;
+  //
+  // Nor while the draft names a peer's project that has not arrived: the chip
+  // is showing the fallback meanwhile, and ⌘⏎ would start the task on this
+  // machine rather than the one asked for (TASK-159.5).
+  //
+  // Nor on a peer that is not answering: its projects stay listed while it is
+  // down, but the select will not offer them, and a create sent there could
+  // only fail.
+  const awaitingProject =
+    !findProjectByKey(projects, draft.projectId) &&
+    awaitingPeerProject(draft.projectId, peers, machinesKnown);
+  const machineDown =
+    machine !== undefined && peers.some((p) => p.name === machine && !p.online);
+  const canSubmit = project != null && !submitting && !awaitingProject && !machineDown;
 
   const submit = useCallback(async () => {
     const typed = prompt.trim();
@@ -280,7 +334,7 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
     let paths: string[] = [];
     if (attachments.length > 0) {
       try {
-        paths = await uploadStaged(attachments.map((a) => a.file));
+        paths = await uploadStaged(attachments.map((a) => a.file), machine);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : "Could not upload the attachments");
         setComposerSubmitting(false);
@@ -297,6 +351,9 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
         // Absent, not blank, when there is nothing to ask: the server refuses a
         // blank prompt and reads an absent one as a task started without one.
         prompt: text || undefined,
+        // The project's own machine, said outright: its bare id below cannot
+        // say which daemon's `general` it is (TASK-159.5).
+        machine,
         projectId: project?.id,
         model: model || undefined,
         // A name, never a command: the profile itself lives in the daemon's
@@ -364,11 +421,11 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
     // not carried over. And a `diff` tab moved into a worktree task reads "No
     // longer in the working-tree diff" until the agent touches that file —
     // the new checkout has not changed it, which is the honest answer.
-    if (project) moveLayout(rootId(projectRoot(project.id)), result.value.id);
+    if (project) moveLayout(rootId(projectRoot(project.id, project.machine)), result.value.id);
     openTask(result.value.id, { tab: "agent" });
   }, [
     prompt, canSubmit, createTask, project, model, profile, worktree, baseRef, canWorktree,
-    attachments, openTask,
+    attachments, openTask, machine,
   ]);
 
   const handleKeyDown = useCallback(
@@ -458,8 +515,8 @@ export function Composer({ projectId: requestedProjectId }: ComposerProps = {}) 
           <Select
             label="project"
             icon={Folder}
-            options={projects.map((p) => ({ value: p.id, label: p.name }))}
-            value={project?.id ?? ""}
+            options={projectOptions}
+            value={project ? projectKey(project.id, project.machine) : ""}
             onValueChange={setComposerDraftProject}
           />
         </div>

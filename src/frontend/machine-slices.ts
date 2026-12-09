@@ -220,31 +220,27 @@ export function mergeSlices(
 const mergedFrom = new WeakMap<object, readonly unknown[]>();
 
 /**
- * Which ids are a peer's, for `setMachineIds`. Archived rows count: unarchive
- * and delete-for-good name them and must reach the machine holding them.
+ * Which task ids are a peer's, for `setMachineIds`. Archived rows count:
+ * unarchive and delete-for-good name them and must reach the machine holding
+ * them.
  *
- * A project id this machine also has is left out, local winning: every daemon
- * has a `general`, so the id alone cannot say which one is meant. Anything that
- * acts on a peer's project passes the machine explicitly instead.
+ * No projects: every daemon has a `general`, so a project id alone cannot say
+ * which one is meant, and anything that acts on a project carries its machine
+ * instead (TASK-159.5).
  */
 export function machineIds(
   order: readonly MachineKey[],
   slices: ReadonlyMap<MachineKey, MachineSlice>,
-): { tasks: Map<string, string>; projects: Map<string, string> } {
+): { tasks: Map<string, string> } {
   const tasks = new Map<string, string>();
-  const projects = new Map<string, string>();
-  const local = new Set((slices.get(undefined) ?? EMPTY_SLICE).projects.map((p) => p.id));
   for (const key of order) {
     if (key === undefined) continue;
     const slice = slices.get(key);
     if (!slice) continue;
     for (const t of slice.tasks) tasks.set(t.id, key);
     for (const t of slice.archived) tasks.set(t.id, key);
-    for (const p of slice.projects) {
-      if (!local.has(p.id) && !projects.has(p.id)) projects.set(p.id, key);
-    }
   }
-  return { tasks, projects };
+  return { tasks };
 }
 
 /** A peer as the UI shows it. */

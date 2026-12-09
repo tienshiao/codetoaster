@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, type MouseEvent } from "react";
 import { FolderSearch } from "lucide-react";
 import { toast } from "sonner";
-import { rootId, type RepoRoot } from "@/frontend/repo-root";
+import { machineOfRoot, rootId, type RepoRoot } from "@/frontend/repo-root";
 import { revealFile } from "@/frontend/hooks/use-task-files";
 import { canRevealInFinder } from "@/frontend/utils/platform";
 import type { PointMenuProps } from "@/frontend/components/v2/DropdownMenu";
@@ -14,18 +14,25 @@ import type { PointMenuProps } from "@/frontend/components/v2/DropdownMenu";
  * for a browser that is plausibly sitting at it — `canRevealInFinder`. Every
  * surface takes the absence as "draw nothing", which is what keeps the gate in
  * one place. A failure is said here for the same reason.
+ *
+ * Never for a peer's task or project (TASK-159.5): its daemon would open
+ * Finder on the peer's own desktop, which is not the one in front of the user.
  */
 export function useRevealInFinder(root: RepoRoot): ((path: string) => void) | undefined {
   const rootKey = rootId(root);
+  // Read in render, not inside the memo: a task's machine comes from the
+  // registry, which learns it when the peer's list lands, after the root's
+  // key was first seen.
+  const remote = machineOfRoot(root) !== undefined;
   return useMemo(() => {
-    if (!canRevealInFinder()) return undefined;
+    if (remote || !canRevealInFinder()) return undefined;
     return (path: string) => {
       revealFile(root, path).catch((e: Error) =>
         toast.error(`Could not show ${path} in Finder`, { description: e.message }),
       );
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `root` by its key: a new object for the same root is not a new root
-  }, [rootKey]);
+  }, [rootKey, remote]);
 }
 
 export interface RevealMenu {

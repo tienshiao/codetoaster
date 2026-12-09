@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { apiBase } from "@/frontend/machines";
 import type { DirectoryEntry } from "@/types/files";
 
 // Re-exported so a component completing paths imports the row shape from the
@@ -20,9 +21,10 @@ async function fetchDirectories(
   path: string,
   files: boolean,
   all: boolean,
+  machine: string | undefined,
 ): Promise<DirResult> {
   const res = await fetch(
-    `/api/directories?path=${encodeURIComponent(path)}${files ? "&files=1" : ""}${all ? "&all=1" : ""}`,
+    `${apiBase(machine)}/directories?path=${encodeURIComponent(path)}${files ? "&files=1" : ""}${all ? "&all=1" : ""}`,
   );
   if (!res.ok) throw new Error("Failed to fetch directories");
   return res.json();
@@ -36,17 +38,24 @@ export function useDirectories(
     /** Every child rather than the first fifty — for a caller that browses a
      * directory instead of completing a prefix typed into it. */
     all?: boolean;
+    /** Whose disk (TASK-159.5): a project being made on a peer, or a prompt
+     * about to be sent to one, names paths on that machine. Absent is this
+     * one. Its `home` comes back with the listing, so `~` is that machine's
+     * home too. */
+    machine?: string;
   },
 ) {
   const files = options?.files ?? false;
   const all = options?.all ?? false;
+  const machine = options?.machine;
   return useQuery({
     // `files` is in the key because it changes the body: two callers listing the
     // same directory want different answers, and the one that asked for files
     // must not be handed the cached listing without them. `all` likewise: a
-    // capped listing cached by the completer would truncate the browser.
-    queryKey: ["directories", path, files, all],
-    queryFn: () => fetchDirectories(path, files, all),
+    // capped listing cached by the completer would truncate the browser. And
+    // the machine, since `~/src` on a peer is another directory altogether.
+    queryKey: ["directories", machine ?? null, path, files, all],
+    queryFn: () => fetchDirectories(path, files, all, machine),
     staleTime: 60_000,
     enabled: options?.enabled ?? true,
   });

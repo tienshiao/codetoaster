@@ -1,7 +1,8 @@
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { MouseEvent } from "react";
-import { projectRoot, taskRoot } from "@/frontend/repo-root";
+import { projectRoot, taskRoot, worktreeRoot } from "@/frontend/repo-root";
+import { setMachineIds } from "@/frontend/machines";
 import { useRevealInFinder, useRevealMenu } from "./use-reveal";
 
 /**
@@ -52,6 +53,30 @@ test("revealing posts the path to the root's reveal route", async () => {
   project.result.current!("docs");
   await waitFor(() => expect(requests[1]).toEqual({ url: "/api/projects/web/reveal", body: { file: "docs" } }));
   expect(stubs.toastError).not.toHaveBeenCalled();
+});
+
+test("a peer's task or project has no Show in Finder: it would open on the peer's desktop", () => {
+  setMachineIds(new Map([["t2", "box"]]));
+  try {
+    expect(renderHook(() => useRevealInFinder(taskRoot("t2"))).result.current).toBeUndefined();
+    expect(
+      renderHook(() => useRevealInFinder(worktreeRoot(taskRoot("t2"), "/w"))).result.current,
+    ).toBeUndefined();
+    expect(
+      renderHook(() => useRevealInFinder(projectRoot("general", "box"))).result.current,
+    ).toBeUndefined();
+    // So no row opens a menu for one either.
+    expect(renderHook(() => useRevealMenu(taskRoot("t2"))).result.current.onContextMenu).toBeUndefined();
+    // This machine's, with the same project id, still has it.
+    expect(renderHook(() => useRevealInFinder(projectRoot("general"))).result.current).toBeTypeOf(
+      "function",
+    );
+    expect(renderHook(() => useRevealInFinder(taskRoot("t1"))).result.current).toBeTypeOf(
+      "function",
+    );
+  } finally {
+    setMachineIds(new Map());
+  }
 });
 
 test("a reveal the server refuses is said in a toast, with the server's words", async () => {

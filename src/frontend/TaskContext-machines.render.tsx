@@ -1,6 +1,6 @@
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render } from "@testing-library/react";
-import type { ClientMessage, ServerMessage, TaskInfo } from "../lib/xtmux/types";
+import type { ClientMessage, ProjectInfo, ServerMessage, TaskInfo } from "../lib/xtmux/types";
 import type { SocketSubscriber } from "./pty-router";
 
 /**
@@ -65,6 +65,7 @@ vi.mock("./layout-store", async (importOriginal) => ({
 const { TaskProvider, useTasks } = await import("./TaskContext");
 const { systemLoad } = await import("./system-load-store");
 const { rootApi, taskRoot } = await import("./repo-root");
+const { queryClient } = await import("./query-client");
 
 function task(id: string, over: Partial<TaskInfo> = {}): TaskInfo {
   return {
@@ -251,6 +252,123 @@ test("stored layouts are not swept until every machine has given its list", () =
   expect(stubs.retainLayouts).toHaveBeenCalled();
   const kept = stubs.retainLayouts.mock.calls.at(-1)![0] as Set<string>;
   expect(kept.has("a") && kept.has("b")).toBe(true);
+});
+
+function project(id: string): ProjectInfo {
+  return {
+    id,
+    name: id,
+    initialPath: "",
+    taskIds: [],
+    defaultModel: null,
+    defaultProfile: null,
+    defaultPermissionMode: null,
+    defaultBaseRef: null,
+    setupCommand: null,
+    worktreeCopy: null,
+    worktreeDefault: false,
+  };
+}
+
+test("a task is created on the machine named, with the project's bare id", async () => {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(task("new")), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  mount();
+  // Both machines have a `general`: the id cannot say which, the caller does.
+  deliver(stubs.local, { type: "tasks", list: [], projects: [project("general")] });
+  deliver(stubs.box, { type: "tasks", list: [], projects: [project("general")] });
+
+  await act(async () => {
+    await store.createTask({ machine: "box", projectId: "general", prompt: "hi" });
+  });
+  const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe("/api/m/box/tasks");
+  // The machine picks the URL and stays off the wire.
+  expect(JSON.parse(init.body as string)).toEqual({ projectId: "general", prompt: "hi" });
+  // Seeded into box's slice, stamped as box's.
+  expect(store.tasks.find((t) => t.id === "new")?.machine).toBe("box");
+
+  await act(async () => {
+    await store.createTask({ projectId: "general" });
+  });
+  expect((fetch.mock.calls[1] as unknown as [string])[0]).toBe("/api/tasks");
+});
+
+test("projects are created and edited on the machine named", () => {
+  mount();
+  for (const fake of [stubs.local, stubs.box]) fake.sent = [];
+
+  let id = "";
+  act(() => {
+    id = store.createProject("Site", "~/site", { defaultModel: "" }, "box");
+  });
+  expect(stubs.local.sent).toEqual([]);
+  expect(stubs.box.sent).toEqual([
+    { type: "createProject", id, name: "Site", initialPath: "~/site", settings: { defaultModel: "" } },
+  ]);
+
+  stubs.box.sent = [];
+  act(() => store.updateProject("general", "General", "", { setupCommand: "" }, "box"));
+  expect(stubs.local.sent).toEqual([]);
+  expect(stubs.box.sent).toEqual([
+    { type: "updateProject", id: "general", name: "General", initialPath: "", settings: { setupCommand: "" } },
+  ]);
+
+  // Without a machine, this one's socket, as it always was.
+  stubs.box.sent = [];
+  act(() => {
+    store.createProject("Here", "", undefined);
+    store.updateProject("general", "General", "");
+  });
+  expect(stubs.local.sent.map((m) => m.type)).toEqual(["createProject", "updateProject"]);
+  expect(stubs.box.sent).toEqual([]);
+});
+
+test("a project message for a peer that is not connected is said, not dropped unseen", async () => {
+  const { toast } = await import("sonner");
+  vi.mocked(toast.error).mockClear();
+  mount();
+  for (const fake of [stubs.local, stubs.box]) fake.sent = [];
+  stubs.box.isConnected = false;
+  try {
+    act(() => {
+      store.createProject("Site", "~/site", {}, "box");
+      store.updateProject("general", "General", "", {}, "box");
+      store.deleteProject("web", "box");
+    });
+    expect(stubs.box.sent).toEqual([]);
+    expect(stubs.local.sent).toEqual([]);
+    expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual([
+      "Could not create Site",
+      "Could not save General",
+      "Could not delete the project",
+    ]);
+  } finally {
+    stubs.box.isConnected = true;
+  }
+});
+
+test("a peer project's layouts are kept apart from ours, and swept with it", () => {
+  mount();
+  deliver(stubs.local, { type: "tasks", list: [], projects: [project("general")] });
+  deliver(stubs.box, { type: "tasks", list: [], projects: [project("general"), project("p2")] });
+
+  const kept = stubs.retainLayouts.mock.calls.at(-1)![0] as Set<string>;
+  expect([...kept].sort()).toEqual(["project:general", "project:general@box", "project:p2@box"]);
+});
+
+test("a peer task's change goes stale under its own project's root, not ours", () => {
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+  mount();
+  deliver(stubs.local, { type: "tasks", list: [], projects: [project("general")] });
+  deliver(stubs.box, { type: "tasks", list: [task("b")], projects: [project("general")] });
+
+  deliver(stubs.box, { type: "changed", taskId: "b", files: ["a.ts"], history: false });
+  const ids = new Set(invalidate.mock.calls.map(([filters]) => (filters?.queryKey as unknown[])[1]));
+  expect(ids.has("b")).toBe(true);
+  expect(ids.has("project:general@box")).toBe(true);
+  expect(ids.has("project:general")).toBe(false);
+  invalidate.mockRestore();
 });
 
 test("a peer task's actions go to the peer through the hub", async () => {

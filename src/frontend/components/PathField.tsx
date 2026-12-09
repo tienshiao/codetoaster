@@ -53,6 +53,9 @@ export interface PathFieldProps {
   /** Enters browse mode. Owned by the dialog, whose footer changes with it. */
   onBrowse: () => void;
   autoFocus?: boolean;
+  /** Whose disk the path is on (TASK-159.5): the machine the project is made
+   * on. Absent is this one. */
+  machine?: string;
 }
 
 export function PathField({
@@ -63,6 +66,7 @@ export function PathField({
   placeholder,
   onBrowse,
   autoFocus,
+  machine,
 }: PathFieldProps) {
   // Empty rather than `value`: the list is a response to typing. Seeding it
   // would pop a dropdown open the moment the field mounts holding a path —
@@ -84,7 +88,7 @@ export function PathField({
   // any further typing, so a field that never gets one still submits.
   const awaitingSuggestions = useRef(false);
 
-  const { data: suggestions } = useDirectories(query, { enabled: query.length > 0 });
+  const { data: suggestions } = useDirectories(query, { enabled: query.length > 0, machine });
   const directories = suggestions?.directories ?? [];
 
   const ask = useCallback((path: string) => {
@@ -274,6 +278,8 @@ interface TreeContext {
   expand: (absolute: string) => void;
   commit: (absolute: string) => void;
   reveal: (el: HTMLElement | null) => void;
+  /** The machine being browsed, for every level's listing. */
+  machine?: string;
 }
 
 function DirRow({
@@ -367,7 +373,10 @@ function DirChildren({
   depth: number;
   tree: TreeContext;
 }) {
-  const { data, isPending, isError } = useDirectories(listingPath(absolute), { all: true });
+  const { data, isPending, isError } = useDirectories(listingPath(absolute), {
+    all: true,
+    machine: tree.machine,
+  });
   const indent = { paddingLeft: 8 + depth * 12 + 20 };
 
   if (isPending) {
@@ -413,12 +422,17 @@ export interface DirectoryBrowserProps {
   onSelectionChange: (path: string | null) => void;
   /** Double-click: this one, and back to the form. */
   onCommit: (path: string) => void;
+  /** Whose disk to browse (TASK-159.5); absent is this machine. Its root
+   * listing's `home` is what `~` means here, so a peer's paths are written
+   * against the peer's home. */
+  machine?: string;
 }
 
 export function DirectoryBrowser({
   initialPath,
   onSelectionChange,
   onCommit,
+  machine,
 }: DirectoryBrowserProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["/"]));
   const [selected, setSelected] = useState<string | null>(null);
@@ -430,7 +444,7 @@ export function DirectoryBrowser({
   // The root listing carries `home`, which is the only way to turn the `~` the
   // field holds into a path the tree can address — so the seeding below waits
   // for it rather than guessing.
-  const { data: root } = useDirectories("/", { all: true });
+  const { data: root } = useDirectories("/", { all: true, machine });
   const home = root?.home ?? "";
 
   const typed = initialPath.trim();
@@ -444,6 +458,7 @@ export function DirectoryBrowser({
   const { data: parentListing } = useDirectories(listingPath(parent || "/"), {
     all: true,
     enabled: !!parent,
+    machine,
   });
 
   useEffect(() => {
@@ -524,6 +539,7 @@ export function DirectoryBrowser({
     expand,
     commit,
     reveal,
+    machine,
   };
 
   return (

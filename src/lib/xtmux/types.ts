@@ -191,7 +191,11 @@ export type ServerMessage =
   // Machine-wide load (TASK-149). The history goes to a socket once, as it
   // opens; every tick after that is one `load` to every client.
   | LoadHistoryMessage
-  | LoadSampleMessage;
+  | LoadSampleMessage
+  // Federation (TASK-159.5): this daemon's peer list changed, because
+  // Tailscale discovery found a machine. Carries nothing; the client asks
+  // `/api/machines` again, the same as it does on every connect.
+  | { type: "machines" };
 
 /** One tick of the daemon's machine-wide load sampler (TASK-149). */
 export interface LoadSample {
