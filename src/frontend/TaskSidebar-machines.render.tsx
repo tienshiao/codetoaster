@@ -68,6 +68,7 @@ const stubs = vi.hoisted(() => ({
   tasks: [] as MachineTask[],
   projects: [] as MachineProject[],
   peers: [] as PeerState[],
+  unclaimed: [] as { path: string; branch: string | null; machine?: string }[],
   deleteProject: vi.fn(),
   createProject: vi.fn(),
   updateProject: vi.fn(),
@@ -79,7 +80,7 @@ vi.mock("@/frontend/TaskContext", () => ({
     tasks: stubs.tasks,
     archivedTasks: [],
     projects: stubs.projects,
-    unclaimed: [],
+    unclaimed: stubs.unclaimed,
     renameTask: vi.fn(),
     loadArchivedTasks: vi.fn(async () => {}),
     archivePreview: vi.fn(),
@@ -128,6 +129,7 @@ beforeEach(() => {
   stubs.tasks = [task("a"), task("b", { machine: "box", rankAt: -1 })];
   stubs.projects = [project("general"), project("general", "box")];
   stubs.peers = [{ name: "box", online: true, settled: true }];
+  stubs.unclaimed = [];
 });
 
 test("with no peers there is no machine anywhere in the list", () => {
@@ -163,6 +165,57 @@ test("an offline peer's rows and header stay, marked", () => {
   expect(state.tasks.find((row) => row.id === "b")).toMatchObject({ offline: true });
   expect(state.tasks.find((row) => row.id === "a")).toMatchObject({ offline: false });
   expect(state.groups.find((g) => g.id === "general@box")).toMatchObject({ offline: true });
+});
+
+// ── this machine only (TASK-166) ────────────────────────────────────────────
+
+test("with no peers there is no this-machine toggle", () => {
+  stubs.tasks = [task("a")];
+  stubs.projects = [project("general")];
+  stubs.peers = [];
+  const state = mount();
+
+  expect(state.onToggleLocalOnly).toBeUndefined();
+  expect(state.localOnly).toBeUndefined();
+});
+
+test("the this-machine toggle narrows rows, groups and checkouts to this machine, and back", () => {
+  // An empty peer project too: it would otherwise get a header of its own.
+  stubs.projects = [project("general"), project("general", "box"), project("p3", "box")];
+  stubs.unclaimed = [
+    { path: "/here/wt", branch: "x" },
+    { path: "/there/wt", branch: "y", machine: "box" },
+  ];
+  const view = renderHook(() =>
+    useTaskSidebar({ selectedTaskId: null, onSelectTask: vi.fn(), onNewTask: stubs.onNewTask }),
+  );
+  const state = () => view.result.current as SidebarProps;
+
+  expect(state().localOnly).toBe(false);
+  expect(state().tasks.map((row) => row.id)).toEqual(["a", "b"]);
+
+  act(() => state().onToggleLocalOnly());
+  expect(state().localOnly).toBe(true);
+  expect(state().tasks.map((row) => row.id)).toEqual(["a"]);
+  expect(state().groups.map((g) => g.id)).toEqual(["general"]);
+  expect(state().unclaimed.map((w) => w.path)).toEqual(["/here/wt"]);
+
+  act(() => state().onToggleLocalOnly());
+  expect(state().localOnly).toBe(false);
+  expect(state().tasks.map((row) => row.id)).toEqual(["a", "b"]);
+  expect(state().groups.map((g) => g.id)).toEqual(["general", "general@box", "p3@box"]);
+  expect(state().unclaimed).toHaveLength(2);
+});
+
+test("a stored this-machine setting filters nothing once there are no peers", () => {
+  // `beforeEach` has dropped the hydrated copy, so the hook reads this.
+  localStorage.setItem("codetoaster:sidebar", JSON.stringify({ localOnly: true }));
+  stubs.peers = [];
+  // A task stamped with a machine no longer listed as a peer still draws.
+  stubs.tasks = [task("a"), task("b", { machine: "box", rankAt: -1 })];
+  const state = mount();
+
+  expect(state.tasks.map((row) => row.id)).toEqual(["a", "b"]);
 });
 
 /** The project dialogs fetch the chosen machine's agents and directories, so

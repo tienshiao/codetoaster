@@ -90,6 +90,27 @@ test("archived rows still have to clear the filter", () => {
   expect(kept).toHaveLength(0);
 });
 
+test("localOnly drops a peer's rows, archived ones included, and keeps this machine's", () => {
+  const tasks = [
+    task("here"),
+    task("there", { machine: "box" }),
+    task("here-gone", { lifecycle: "archived" }),
+    task("there-gone", { lifecycle: "archived", machine: "box" }),
+  ];
+  const options = { labels: NO_NAMES, projectNames: NO_NAMES, showArchived: true };
+
+  expect(selectTasks(tasks, options).map((t) => t.id)).toEqual([
+    "here",
+    "there",
+    "here-gone",
+    "there-gone",
+  ]);
+  expect(selectTasks(tasks, { ...options, localOnly: true }).map((t) => t.id)).toEqual([
+    "here",
+    "here-gone",
+  ]);
+});
+
 test("taskMatchesFilter is total on an empty needle", () => {
   expect(taskMatchesFilter(task("t1"), "", "", "")).toBe(true);
 });

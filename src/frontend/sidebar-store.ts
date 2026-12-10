@@ -11,9 +11,11 @@
 // also fix that and is the wrong fix: it makes the routes own layout rather
 // than addresses, which §7.3 deliberately does not do.
 //
-// **Three of these persist and one deliberately does not.** Grouping, the
-// archived toggle and the closed groups are settings — how the user wants the
-// list arranged, no more resettable than the Explorer's open section. The
+// **All but one of these persist.** Grouping, the archived toggle, the
+// this-machine-only toggle (TASK-166) and the closed groups are settings — how
+// the user wants the list arranged, no more resettable than the Explorer's open
+// section. The this-machine-only toggle hides rows too, but its button sits
+// lit beside the filter box whenever it is on, which is the explanation. The
 // filter is a search: it survives a navigation, because that is the whole of
 // the defect, but it is left out of the persisted shape so that a reload cannot
 // open the app showing two of thirty tasks with the only explanation sitting in
@@ -28,6 +30,8 @@ export interface SidebarState {
   filter: string;
   grouped: boolean;
   showArchived: boolean;
+  /** With peers, draw only this machine's tasks and projects (TASK-166). */
+  localOnly: boolean;
   /** Only the groups the user has *closed*; everything else defaults open. */
   closedGroups: Record<string, boolean>;
 }
@@ -36,12 +40,13 @@ type PersistedSidebarState = Omit<SidebarState, "filter">;
 
 /** The fields `persist` writes. A patch touching none of them changes nothing
  * on disk, so it must not pay for a write. */
-const PERSISTED_KEYS = ["grouped", "showArchived", "closedGroups"] as const;
+const PERSISTED_KEYS = ["grouped", "showArchived", "localOnly", "closedGroups"] as const;
 
 export const SIDEBAR_DEFAULT: SidebarState = {
   filter: "",
   grouped: false,
   showArchived: false,
+  localOnly: false,
   closedGroups: {},
 };
 
@@ -71,6 +76,7 @@ export function reviveSidebarState(value: unknown): Partial<PersistedSidebarStat
   const out: Partial<PersistedSidebarState> = {};
   if (typeof raw.grouped === "boolean") out.grouped = raw.grouped;
   if (typeof raw.showArchived === "boolean") out.showArchived = raw.showArchived;
+  if (typeof raw.localOnly === "boolean") out.localOnly = raw.localOnly;
   if (raw.closedGroups && typeof raw.closedGroups === "object" && !Array.isArray(raw.closedGroups)) {
     const closed: Record<string, boolean> = {};
     // Only the `true` entries, which is what the field means. An open group is
@@ -106,7 +112,12 @@ function persist(state: SidebarState): void {
   try {
     store.setItem(
       STORAGE_KEY,
-      JSON.stringify({ grouped: state.grouped, showArchived: state.showArchived, closedGroups }),
+      JSON.stringify({
+        grouped: state.grouped,
+        showArchived: state.showArchived,
+        localOnly: state.localOnly,
+        closedGroups,
+      }),
     );
   } catch {
     // A full or blocked quota costs the user their list settings on next load,
@@ -153,7 +164,7 @@ export function patchSidebarState(patch: Partial<SidebarState>): SidebarState {
  * batched into one event both compute the same answer and the second is a
  * no-op instead of putting the setting back.
  */
-export function toggleSidebarFlag(key: "grouped" | "showArchived"): SidebarState {
+export function toggleSidebarFlag(key: "grouped" | "showArchived" | "localOnly"): SidebarState {
   return patchSidebarState({ [key]: !getSidebarState()[key] });
 }
 

@@ -25,7 +25,10 @@ import type { TaskInfo } from "@/lib/xtmux/types";
 
 /** The fields the list logic reads. Narrow so a test can state a row in four
  * fields instead of building a whole `TaskInfo`. */
-export type ListableTask = Pick<TaskInfo, "id" | "projectId" | "lifecycle" | "lastMessage">;
+export type ListableTask = Pick<TaskInfo, "id" | "projectId" | "lifecycle" | "lastMessage"> & {
+  /** The peer the task runs on; absent for this machine's (TASK-159). */
+  machine?: string;
+};
 
 export interface TaskListOptions {
   /**
@@ -49,6 +52,9 @@ export interface TaskListOptions {
    * undrawable while the toggle is off, whatever the caller happened to hand in.
    */
   showArchived?: boolean;
+  /** Only this machine's tasks: a peer's row (one with a `machine`) is dropped
+   * (TASK-166). */
+  localOnly?: boolean;
 }
 
 export interface TaskGroup<T> {
@@ -112,11 +118,12 @@ export function taskMatchesFilter(
 /** The rows the sidebar draws, in the order they arrived. */
 export function selectTasks<T extends ListableTask>(
   tasks: readonly T[],
-  { labels, projectNames, filter, showArchived = false }: TaskListOptions,
+  { labels, projectNames, filter, showArchived = false, localOnly = false }: TaskListOptions,
 ): T[] {
   const needle = needleOf(filter);
   return tasks.filter((task) => {
     if (task.lifecycle === "archived" && !showArchived) return false;
+    if (localOnly && task.machine !== undefined) return false;
     const label = labels.get(task.id) ?? task.id;
     return taskMatchesFilter(task, needle, label, projectNames.get(task.projectId) ?? task.projectId);
   });

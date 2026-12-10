@@ -58,20 +58,28 @@ test("nothing stored gives the default: unfiltered, ungrouped, live tasks only",
     filter: "",
     grouped: false,
     showArchived: false,
+    localOnly: false,
     closedGroups: {},
   });
   expect(getSidebarState()).toEqual(SIDEBAR_DEFAULT);
 });
 
-test("grouping and the archived toggle come back after a reload", () => {
+test("grouping, the archived and the this-machine toggles come back after a reload", () => {
   patchSidebarState({ grouped: true });
   patchSidebarState({ showArchived: true });
+  toggleSidebarFlag("localOnly");
 
   // The reload drops the hydrated copy, so the next read comes off storage or
   // not at all.
   reload();
   expect(getSidebarState().grouped).toBe(true);
   expect(getSidebarState().showArchived).toBe(true);
+  expect(getSidebarState().localOnly).toBe(true);
+});
+
+test("a stored localOnly that is not a boolean is dropped", () => {
+  expect(reviveSidebarState({ localOnly: "yes", grouped: true })).toEqual({ grouped: true });
+  expect(reviveSidebarState({ localOnly: false })).toEqual({ localOnly: false });
 });
 
 test("the filter survives a navigation but not a reload", () => {

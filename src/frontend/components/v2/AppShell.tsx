@@ -1,5 +1,5 @@
 import { useCallback, useState, type ChangeEvent, type ReactNode } from "react";
-import { Archive, FilePen, GitBranch, ListFilter, PanelLeft, Plus, Settings } from "lucide-react";
+import { Archive, FilePen, GitBranch, Laptop, ListFilter, PanelLeft, Plus, Settings } from "lucide-react";
 import { useIsMobile } from "@/frontend/hooks/use-mobile";
 import { usePaneWidth } from "@/frontend/hooks/use-pane-width";
 import { capsFor } from "@/frontend/keymap";
@@ -101,6 +101,11 @@ export interface AppShellProps {
   onToggleGrouping?: () => void;
   showArchived?: boolean;
   onToggleArchived?: () => void;
+  /** Whether the list is narrowed to this machine's tasks (TASK-166). */
+  localOnly?: boolean;
+  /** Absent with no peers, and then there is no button: every task is this
+   * machine's. */
+  onToggleLocalOnly?: () => void;
   /** The header's `+`. It opens the composer rather than creating anything —
    * the project, model, mode and worktree a task is decided by all live there
    * (§7.5). */
@@ -384,6 +389,8 @@ export function AppShell({
   onToggleGrouping,
   showArchived = false,
   onToggleArchived,
+  localOnly = false,
+  onToggleLocalOnly,
   onNewTask,
   taskListLocked = false,
   unclaimed = [],
@@ -511,9 +518,10 @@ export function AppShell({
             </span>
           </div>
 
-          {/* The archived toggle sits with the filter and not in the header
-              because it is the same kind of control: both change which rows
-              the list is showing, and neither creates anything. */}
+          {/* The archived and this-machine toggles sit with the filter and not
+              in the header because they are the same kind of control: all
+              three change which rows the list is showing, and none creates
+              anything. */}
           <div className="flex flex-none items-center gap-1 px-2 pt-2 pb-1.5">
             <FilterInput
               placeholder="Filter tasks"
@@ -532,6 +540,15 @@ export function AppShell({
                 size="sm"
                 active={showArchived}
                 onClick={onToggleArchived}
+              />
+            )}
+            {onToggleLocalOnly && (
+              <IconButton
+                icon={Laptop}
+                label={localOnly ? "Show every machine's tasks" : "Show this machine's tasks only"}
+                size="sm"
+                active={localOnly}
+                onClick={onToggleLocalOnly}
               />
             )}
           </div>

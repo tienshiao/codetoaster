@@ -533,6 +533,8 @@ export type TaskSidebarProps = Pick<
   | "onToggleGrouping"
   | "showArchived"
   | "onToggleArchived"
+  | "localOnly"
+  | "onToggleLocalOnly"
   | "onNewTask"
   | "taskListLocked"
   | "headerActions"
@@ -601,6 +603,10 @@ export function useTaskSidebar({
   // and then swap it, which is the flash the store exists to avoid.
   const [sidebar, setSidebar] = useState(getSidebarState);
   const { filter, grouped, showArchived, closedGroups } = sidebar;
+  // This machine's tasks only (TASK-166). Applied only while there are peers:
+  // the stored setting outlives them, and with none there is no button to
+  // turn it off — though with none every row is this machine's anyway.
+  const localOnly = federated && sidebar.localOnly;
   /** Every write goes through the store, which merges against the live value
    * rather than against whatever this render closed over — two writes fired
    * from one event cannot then undo each other. A *toggle* has to read the
@@ -740,8 +746,8 @@ export function useTaskSidebar({
       const live = new Set(listedTasks.map((t) => t.id));
       all = [...listedTasks, ...listedArchived.filter((t) => !live.has(t.id))];
     }
-    return selectTasks(all, { labels, projectNames, filter, showArchived });
-  }, [listedTasks, listedArchived, labels, projectNames, filter, showArchived]);
+    return selectTasks(all, { labels, projectNames, filter, showArchived, localOnly });
+  }, [listedTasks, listedArchived, labels, projectNames, filter, showArchived, localOnly]);
 
   const rows = useMemo(() => {
     // Read inside the memo, not in the render body: as a dependency it changes
@@ -863,9 +869,15 @@ export function useTaskSidebar({
     // task it has no other way onto the screen — but not while a filter is
     // running: it can never match one, so it would only be a row of noise
     // between the rows that did.
-    const empties = filter.trim() ? [] : [...projectByKey.keys()];
+    //
+    // Nor a peer's, while the list is narrowed to this machine.
+    const empties = filter.trim()
+      ? []
+      : [...projectByKey]
+          .filter(([, p]) => !localOnly || p.machine === undefined)
+          .map(([key]) => key);
     return groupByProject(visible, projectNames, empties, projectRanks);
-  }, [visible, projectByKey, projectRanks, projectNames, filter]);
+  }, [visible, projectByKey, projectRanks, projectNames, filter, localOnly]);
 
   // The rows in the order the list draws them, which is what a reorder is
   // measured on (TASK-146, `reorder-guard.ts`): a group header moving or
@@ -894,7 +906,7 @@ export function useTaskSidebar({
   const archivedShown = showArchived && archivedTasks.length > 0;
   const reorder = useReorderGuard(
     drawn,
-    [grouped, filter, showArchived, closedGroups, archivedShown],
+    [grouped, filter, showArchived, localOnly, closedGroups, archivedShown],
     [tasks],
     { now },
   );
@@ -978,7 +990,8 @@ export function useTaskSidebar({
   // brings its own delete, the same way a task row brings its own actions.
   const unclaimedCards = useMemo(
     () =>
-      unclaimed.map((worktree) => ({
+      // Except a peer's checkouts, while the list is narrowed to this machine.
+      (localOnly ? unclaimed.filter((w) => w.machine === undefined) : unclaimed).map((worktree) => ({
         // A peer's carries its `machine` through, and the band names it; this
         // machine's paths are drawn as they always were.
         ...worktree,
@@ -990,7 +1003,7 @@ export function useTaskSidebar({
           />
         ),
       })),
-    [unclaimed, handleDeleteUnclaimed],
+    [unclaimed, handleDeleteUnclaimed, localOnly],
   );
 
   return {
@@ -1004,6 +1017,10 @@ export function useTaskSidebar({
     onToggleGrouping: () => setSidebar(toggleSidebarFlag("grouped")),
     showArchived,
     onToggleArchived: () => setSidebar(toggleSidebarFlag("showArchived")),
+    // No peers, no button: there is nothing but this machine to narrow to.
+    ...(federated
+      ? { localOnly, onToggleLocalOnly: () => setSidebar(toggleSidebarFlag("localOnly")) }
+      : {}),
     // Bare, not passed through: the shell wires this straight onto a button, so
     // handing the caller's function over directly would call it with a
     // MouseEvent — which is now an options object, and would read as a request

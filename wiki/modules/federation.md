@@ -5,7 +5,7 @@ description: One daemon (the hub) shows and drives the tasks of other daemons (p
 tags: [federation, remote, websocket, api, frontend, backend, multi-client]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-10T03:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-10T12:00:00Z }
 sources:
   - id: peers
     resource: ../../src/lib/federation/peers.ts
@@ -150,6 +150,12 @@ with the preview and never the title's: as a column beside the age it was as
 wide as its widest line, and cut every title short. A row with no preview
 gains a second line for it.
 
+With peers, a laptop button beside the archived toggle narrows the list to
+this machine: peers' rows (archived ones too), their project headers and their
+unclaimed checkouts are hidden until it is turned off.[^task-166] It is a
+sidebar setting, persisted with grouping and the archived toggle. With no
+peers there is no button, and a stored setting filters nothing.
+
 A peer that drops keeps its rows, dimmed and marked offline (the label reads
 `<name> · offline`, and a long name truncates without taking the mark with
 it); its next snapshot replaces them.
@@ -182,3 +188,4 @@ so on a tailnet shared by several users another user's daemon is not found
 [^task-159]: TASK-159 Federation: see and drive tasks on other machines from one CodeToaster
 [^task-160]: TASK-160 Authenticate access to the daemon
 [^task-164]: TASK-164 Federation: the task row's machine label moves to the second line, under the age
+[^task-166]: TASK-166 Sidebar toggle to show this machine's tasks only

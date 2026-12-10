@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-10
+* **Update**: [Federation across machines](/modules/federation.md) for TASK-166: a sidebar toggle beside the archived one narrows the list to this machine's tasks, projects and unclaimed checkouts; shown only with peers, persisted with the other sidebar settings.
 * **Update**: [Federation across machines](/modules/federation.md) for TASK-164: a task row's machine label sits at the end of its second line, under the age, rather than in a column beside it that truncated the title.
 
 ## 2026-12-09
