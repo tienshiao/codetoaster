@@ -426,7 +426,12 @@ describe("the guards", () => {
     // An interactive shell, because job control is what puts a child in the
     // foreground: a non-interactive `sh -c` runs its command in its own process
     // group and looks exactly like an idle shell from outside.
-    const id = await harvestableTask(manager, store, ["bash", "-i"]);
+    //
+    // Without the user's startup files, though: those belong to the machine,
+    // not the test. Universal Blue's bashrc runs `ublue-motd`, which queries the
+    // terminal and waits for a reply this PTY never sends, holding the
+    // foreground and swallowing the `sleep` below (TASK-165).
+    const id = await harvestableTask(manager, store, ["bash", "--noprofile", "--norc", "-i"]);
     const pty = manager.primaryPty(id)!;
     expect(await waitFor(async () => !(await pty.hasForegroundProcess()))).toBe(true);
     pty.write("sleep 30\n");
