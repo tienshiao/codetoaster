@@ -1,22 +1,25 @@
 # CodeToaster
 
-A browser-based workspace for running many Claude Code agents at once. You type
-a prompt, pick a project, and a *task* is born: a durable record in SQLite with
-its own conversation, its own working directory, and its own tab layout. The
-process running the agent is disposable — it is harvested when idle and resumed
-when you come back — so thirty tasks cost thirty rows, not thirty terminals.
+A browser-based workspace for running many coding agents at once — Claude Code
+by default, or any agent you describe in a profile. You type a prompt, pick a
+project, and a *task* is born: a durable record in SQLite with its own
+conversation, its own working directory, and its own tab layout. The process
+running the agent is disposable — it is harvested when idle and resumed when you
+come back — so thirty tasks cost thirty rows, not thirty terminals.
 
 ## Screenshots
 
-![Terminal](images/terminal.png)
+![A task: the task list, the agent's terminal, and the Explorer showing its changes](images/workspace.png)
 
-![Diff Viewer](images/diff.png)
+![Reviewing a task's diff in a tab, with the file tree beside it](images/review.png)
+
+![The composer: prompt, project, agent and model, with the project's files in the Explorer](images/composer.png)
 
 ## How it works
 
 ### Tasks
 
-A task is one Claude Code conversation, one working directory (optionally a git
+A task is one agent conversation, one working directory (optionally a git
 worktree), and one tab layout. It is the unit everything else hangs off: the
 diff you are reviewing, the files you are browsing, the commits you are reading
 are all *that task's*, resolved from its stored repo root rather than from a
@@ -28,21 +31,33 @@ an old one are the same gesture in the same place. It asks for:
 
 - the **prompt** (⌘⏎ / Ctrl+Enter to submit) — its first line becomes the task's
   title, until the agent's own terminal title says something better, or you
-  rename it
+  rename it. Type `@` to complete a path in the project, and attach files or
+  paste and drop images; the agent is handed their paths. An empty prompt is
+  allowed and just opens the agent.
 - the **project** — a named directory with its own defaults
-- the **model** — or the project's default
+- the **agent** — see [Agents](#agents) — or the project's default
+- the **model** — or the project's default; the empty choice says what it
+  resolves to, e.g. "Claude Code default" when neither sets one
 - **new worktree** and a **base ref** — see below
 
 Each field sends nothing when it matches the project's own answer, so the HTTP
-API and the CLI resolve defaults the same way the UI does.
+API and the CLI resolve defaults the same way the UI does. A project can also
+carry a default permission mode, set through the API rather than the dialog.
+
+The draft survives navigating away, the Explorer browses the chosen project
+while you write, and the status bar shows the branch its checkout is on, so a
+task about to start from the wrong one is caught before it is sent.
 
 ### Live, suspended, archived
 
 Chat products have no "close", and neither does this. A task moves between three
 states:
 
-- **live** — a PTY is running `claude`, and the agent reports `busy`, `idle`, or
-  `needs_attention` back through hooks (see [Agent integration](#agent-integration)).
+- **live** — a PTY is running the task's agent, which reports `busy`, `idle`,
+  `needs_attention`, `background` (its turn ended with work still running) and
+  `compacting` back through hooks (see [Agent integration](#agent-integration)).
+  An agent without hooks has its state inferred from terminal output, and its
+  status dot's tooltip says so.
 - **suspended** — no processes. A task suspends when it has been idle with
   nobody watching for `harvest_after`, when you choose Suspend now in the command
   palette (⌘P), or when the daemon restarts (a restart suspends *everything*,
@@ -56,8 +71,9 @@ states:
 
 Suspended tasks are ordinary, clickable rows in the sidebar, not tombstones.
 Opening one restores its checkout if it was evicted, replays the stored
-scrollback read-only while it comes back, then runs `claude --resume` and swaps
-to the live terminal on its first paint.
+scrollback read-only while it comes back, then resumes the agent's conversation
+(`claude --resume` for Claude Code) and swaps to the live terminal on its first
+paint. An agent that cannot resume is started fresh, and the agent pane says so.
 
 **Shell tabs do not survive a resume.** They are plain shells with nothing to
 resume into, so they are dropped from the restored layout and the app tells you
@@ -91,6 +107,46 @@ one repository possible at all.
   checkout with no task shows up as an **unclaimed worktree** you can delete by
   hand; a dirty one is never deleted automatically.
 
+### Agents
+
+What a task runs is an **agent profile**: a binary plus argv templates for
+starting, resuming and continuing a conversation. Three ship built in:
+
+| Profile | Runs | Notes |
+|---------|------|-------|
+| `claude` | Claude Code | The default. Hooks, model, permission mode, resume. |
+| `shell` | Your `$SHELL` | No agent at all, and no resume: reopening starts a new shell. |
+| `pi` | The pi coding agent | Model and resume, no hooks, so its state is inferred. |
+
+Each project picks a default agent in its settings, and the composer can
+override it per task. More profiles go in `~/.codetoaster/profiles.json`, keyed
+by name; an entry named like a built-in replaces it. This one is the built-in
+`claude` with the binary moved:
+
+```json
+{
+  "claude": {
+    "label": "Claude Code",
+    "bin": "/opt/homebrew/bin/claude",
+    "start": ["--session-id", "{session_id}", "--settings", "{settings}",
+              "--model", "{model}", "--permission-mode", "{permission_mode}",
+              "--", "{prompt}"],
+    "resume": ["--resume", "{session_id}", "--settings", "{settings}",
+               "--model", "{model}", "--permission-mode", "{permission_mode}"],
+    "continue": ["--continue", "--settings", "{settings}",
+                 "--model", "{model}", "--permission-mode", "{permission_mode}"]
+  }
+}
+```
+
+The placeholders are `{session_id}`, `{prompt}`, `{model}`,
+`{permission_mode}`, `{settings}` and `{cwd}`; a flag whose value is empty drops
+out with it. The file is read once at startup, and a bad one stops the daemon
+from starting rather than quietly falling back. Profiles come only from this
+file, never from an HTTP request, because the API can name what runs but must
+not be able to define it. `CODETOASTER_AGENT_BIN` overrides the `claude`
+binary without a file.
+
 ## Features
 
 ### Task list
@@ -99,6 +155,9 @@ one repository possible at all.
   last message as the second line
 - Archived tasks behind a toggle; unclaimed worktrees surfaced with a delete
 - Per-project `+` opens the composer with that project preselected
+- A hover card per row with the full title, the last message and its timing;
+  a row that moves flashes, and clicks pause for a moment so a moving list
+  does not take the one you aimed at
 
 ### Tabs and splits
 - The agent terminal is tab one and cannot be closed
@@ -109,19 +168,34 @@ one repository possible at all.
 - Layout persists per task, per device
 
 ### Explorer
-A collapsible right-hand rail with five sections — **Changes**, **Files**,
-**History**, **Refs**, and **Backlog** (present only in a Backlog.md
-repository). Clicking a section opens it; clicking the one already showing hides
-the panel. Selections open tabs rather than filling a pane below the tree.
+A collapsible right-hand rail with six sections — **Changes**, **Files**,
+**History**, **Refs**, **Backlog** (present only in a Backlog.md repository),
+and **Processes** (a task's process tree and the ports it is listening on).
+Clicking a section opens it; clicking the one already showing hides the panel.
+Selections open tabs rather than filling a pane below the tree. Changed rows
+flash as the agent touches them, and when a task's repository has more than one
+worktree, a picker browses the files and diffs of any of them.
+
+At the foot of the rail sit **CPU, memory and disk meters**, sampled every two
+seconds, each with a card charting the last ten minutes. With
+[several machines](#multiple-machines) they show the machine the task on screen
+runs on, and the cards name it.
 
 ### Terminal
-- Full terminal emulation with `@xterm/xterm` and 10,000 lines of scrollback
-- Server-side authoritative state via `@xterm/headless` — reconnect without
-  losing output, and multiple browsers can watch the same terminal
+- Full terminal emulation with `@xterm/xterm`
+- Server-side authoritative state via `@xterm/headless`, holding 10,000 lines —
+  reconnect without losing output, and multiple browsers can watch the same
+  terminal
 - Size negotiation (smallest-wins across attached views; a hidden tab does not
   constrain anyone)
-- `TERM=xterm-256color`, clickable URLs, touch scrolling, resize HUD, and
-  in-terminal search with match highlighting
+- Inline images (sixel and iTerm2's inline image protocol) that survive a
+  restore
+- Links on URLs, file paths, bare file names, commit hashes and task ids
+- Copy through OSC 52, so an agent's copy reaches your clipboard even over a
+  remote connection; on a Mac, Option-drag selects text while the agent holds
+  the mouse
+- `TERM=xterm-256color`, touch scrolling, resize HUD, and in-terminal search
+  with match highlighting
 
 ### Code review
 - Unified diff parsing with word-level highlighting and tree-sitter tokenization
@@ -134,12 +208,17 @@ the panel. Selections open tabs rather than filling a pane below the tree.
   auto-pagination and a coloured commit graph
 - Filterable ref sidebar (branches, remotes, tags) with a `/`-delimited folder
   tree; selecting a ref fetches until its SHA
-- Three modes per commit: metadata, changes, and the tree at that commit
+- Three modes per commit: metadata, changes, and the tree at that commit; a
+  commit's changes can be diffed against any ref
 - Pinned "Local Changes" row for the working-tree diff
 
 ### Files and code intelligence
-- Directory tree, syntax-highlighted contents, line wrap toggle, Markdown
-  preview with Mermaid rendering, git-based file search, recent files
+- Directory tree, syntax-highlighted contents, line wrap toggle, git-based file
+  search, recent files
+- Markdown preview with Mermaid diagrams, a frontmatter header, heading anchors,
+  and relative links and images that resolve in the repository
+- CSV and TSV as a table; switch between a changed file's diff and its full
+  contents; Show in Finder when the browser is on the same Mac
 - Server-side tree-sitter highlighting across ~18 languages, shared by the file
   browser and the diff viewer, with a client-side regex fallback so highlighting
   never blocks the view
@@ -211,20 +290,63 @@ render as sheets. Touch scrolling, pinch, and the keyboard viewport are handled.
 - Drag files onto a terminal, or paste an image from the clipboard; the uploaded
   paths are injected into the shell
 
+## Multiple machines
+
+Run a daemon on each machine and one browser tab shows and drives the tasks of
+all of them: the task list merges every machine's tasks, each row and project
+says which machine it is on, and the composer and New project can create work on
+any of them. The daemon serving the page passes everything through — HTTP under
+`/api/m/<machine>/`, terminals at `/terminal?machine=<machine>` — so the browser
+only ever talks to the machine it loaded from.
+
+It is off until `~/.codetoaster/peers.json` exists (or `--peers <path>` names
+another file). The same file can go on every machine; an entry that is the
+machine reading it is skipped.
+
+```json
+{
+  "name": "desk",
+  "peers": [
+    { "name": "laptop", "url": "http://100.64.0.7:4000" }
+  ]
+}
+```
+
+On a Tailscale network the list can find itself:
+
+```json
+{ "tailscale": true }
+```
+
+Every 30 seconds the daemon asks `tailscale status` for your own online devices
+and adds each one that answers on the same port as itself; to look on another,
+write `{ "tailscale": { "port": 4000 } }`. Found peers are remembered across
+restarts and dropped once Tailscale stops listing them. Without a `name`, a
+machine goes by its Tailscale name.
+
+Each daemon has to be reachable by the others: start it with `--host 0.0.0.0`
+(or the Tailscale address), and with `--allowed-host <name>` for any host name
+the UI is opened by. A peer that goes away keeps its rows, dimmed and marked
+offline, until it comes back.
+
+**There is no authentication between daemons, or in front of them.** Anything
+that can reach a daemon's port can drive every task on it, and through it every
+peer. Run this only on a network you trust, such as a tailnet of your own
+devices.
+
 ## Upgrading from v1
 
 The database at `~/.codetoaster/data.db` carries over. On the first v2 start it
 is migrated in place: every project keeps its name, path and order, and gains
-the per-project task defaults (worktrees off, base ref, model and permission
-mode unset, so a new task follows HEAD and Claude Code's own defaults until you
-change them in the project's settings). The migration runs once and needs
-nothing from you.
+the per-project task defaults (worktrees off, base ref, agent, model and
+permission mode unset, so a new task runs Claude Code on HEAD with its own
+defaults until you change them). The migration runs once and needs nothing from
+you.
 
 v1 sessions are not carried over. They were live shell processes with no state
-on disk, and v2 has no equivalent for a bare session: every task is an agent
-task, and plain shells exist only as extra tabs inside one. Anything you were
-running in a v1 session is gone once the v1 daemon stops, so finish or note it
-before upgrading.
+on disk, so anything you were running in one is gone once the v1 daemon stops;
+finish or note it before upgrading. The nearest thing in v2 is a task on the
+`shell` profile, a plain shell with the rest of a task around it.
 
 ## Getting started
 
@@ -248,13 +370,30 @@ before running this from inside an agent session.
 bun run start
 ```
 
-### Build a standalone binary
+Runs the server in the foreground with `NODE_ENV=production`. For a background
+daemon, build the binary and run `codetoaster`.
+
+### Build and install a standalone binary
 
 ```bash
-bun run build:server
+bun run build:server              # dist-executables/codetoaster for this platform
+bun run build:server:all          # every supported platform
+bun run install:server --build    # build, install to ~/bin, restart the daemon
 ```
 
-Produces a `codetoaster` binary in `dist-executables/`.
+`install:server` (`scripts/install-server.sh [--build] [--port N] [--dest PATH]
+[--no-restart]`) moves the old binary aside before copying the new one (an
+in-place overwrite gets killed by macOS), restarts the daemon with the flags it
+was running with, and is safe to run from a terminal inside CodeToaster, whose
+own daemon it is restarting. A restart suspends every live task; they resume
+when opened.
+
+### Checks
+
+```bash
+bun run test        # unit tests (bun test) and rendering tests (Vitest)
+bun run typecheck   # bun check, the whole tree in about a second
+```
 
 ## CLI
 
@@ -272,7 +411,7 @@ Commands:
   connections     List connected WebSocket clients
   open            Open web UI in default browser
   stop            Stop the daemon
-  status          Check if daemon is running
+  status          Check if daemon is running, and its memory and descriptors
   instances       List all running instances (across all ports)
   hook            Report a Claude Code hook to the daemon (run by the agent)
   help            Show this help message
@@ -282,10 +421,16 @@ Options:
   --db <path>     Database path (default: ~/.codetoaster/data.db)
   --host <addr>   Address to bind (default: 127.0.0.1; widen at your own risk)
   --allowed-host <name>  Extra host name the UI may be reached by (repeatable)
+  --peers <path>         Other daemons to reach through this one
+                         (default: ~/.codetoaster/peers.json; absent: none)
   --harvest-after <dur>  Suspend an idle task after this long
                          (default: 30m; 0 disables; env CODETOASTER_HARVEST_AFTER)
   --evict-after <dur>    Base grace before a suspended checkout is dropped
                          (default: 7d; 0 disables; env CODETOASTER_EVICT_AFTER)
+  --uploads-after <dur>  Keep an attachment no task's prompt names this long
+                         (default: 7d; 0 disables; env CODETOASTER_UPLOADS_AFTER)
+  --symbols-after <dur>  Drop a symbol index nobody has used this long
+                         (default: 30m; 0 disables; env CODETOASTER_SYMBOLS_AFTER)
   --version       Show version
   --help          Show this help message
 ```
@@ -296,7 +441,7 @@ commits are nowhere else, and says which branch it kept.
 
 ```bash
 codetoaster                     # start the daemon
-codetoaster ls                  # tasks with cwd, client count, size, age
+codetoaster ls                  # tasks: id, title, cwd, viewers, size, age, status
 codetoaster kill fix-the-parser # kill a task by title or id prefix
 codetoaster open                # open the web UI
 codetoaster stop                # stop the daemon
@@ -341,15 +486,21 @@ A sweep runs every 30 seconds. A live task is **harvested** — its scrollback
 snapshotted, its PTYs killed, its row marked suspended — only when *all* of
 these hold: the agent reported `idle`, no client has a view attached, no shell
 tab has a foreground process, and it has been idle longer than `harvest_after`.
+A turn that ended with background work still running (`background`) holds the
+task live for up to four hours.
 
 - `harvest_after` defaults to **30 minutes**. `0` disables idle harvesting
   entirely.
 - A suspended task's worktree is **evicted** after a base grace of **7 days**,
   scaled by what its last setup command cost (up to 4×), so a task that restores
-  in 200ms is reclaimed long before one that re-runs a 90-second install. Pinned
-  tasks are exempt.
+  in 200ms is reclaimed long before one that re-runs a 90-second install.
 
-Both windows are settable on the daemon:
+Two smaller stores have windows of their own: a composer attachment no task's
+prompt names is deleted after `--uploads-after` (7 days), and a repository's
+symbol index nobody has used is dropped after `--symbols-after` (30 minutes).
+Both take the same durations as below.
+
+The harvest and eviction windows are settable on the daemon:
 
 ```bash
 codetoaster --harvest-after 2h --evict-after 30d
@@ -400,11 +551,14 @@ that `bun run dev` from an agent session is the same hazard.
 - **Server:** `Bun.serve()` with WebSocket and HTML imports
 - **Database:** `bun:sqlite`
 - **Frontend:** React 19, TanStack Router (file-based), TanStack Query,
-  Tailwind CSS 4
+  TanStack Virtual, Tailwind CSS 4
 - **Terminal:** `@xterm/xterm` (client) + `@xterm/headless` (server)
-- **Terminal addons:** fit, search, serialize, web-links
+- **Terminal addons:** fit, image (with `sixel`), search, serialize, web-links
 - **Code intelligence:** `web-tree-sitter` (WASM grammars) for server-side
   highlighting and symbol tags
+- **Markdown:** `react-markdown` with `remark-gfm`, and `mermaid` for diagrams
 - **PTY:** `Bun.spawn()` with `pty: true`
-- **Styling:** `bun-plugin-tailwind`, Radix UI, Lucide icons
+- **Styling:** `bun-plugin-tailwind`, Radix UI, `cmdk`, `sonner`, Lucide icons
 - **Build:** `@tanstack/router-cli` (`tsr`) for route generation
+- **Tests and types:** `bun test`, Vitest with happy-dom for rendering, and
+  `bun check`
