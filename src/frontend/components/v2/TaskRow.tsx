@@ -44,8 +44,8 @@ export interface TaskRowProps {
   selected?: boolean;
   /** Nested under a ProjectGroup header; off for a flat, ungrouped list. */
   indent?: boolean;
-  /** The task has a checkout of its own. Drawn as the branch glyph in the
-   * title line's trailing column, where it stays put whether or not anything
+  /** The task has a checkout of its own. Drawn as the branch glyph at the end
+   * of the title line, before `meta`, where it stays put whether or not anything
    * about that checkout has been measured yet — a mark that moves between rows
    * is a mark that cannot be scanned. */
   worktree?: boolean;
@@ -82,6 +82,9 @@ export interface TaskRowProps {
    * (TASK-159.4). Absent with no peers, and then the row is what it always
    * was. Set on every row once there are peers, this machine's included: a
    * label only on some rows would make the unlabelled ones a guess.
+   *
+   * Drawn at the end of the second line, under `meta`, so it shares width with
+   * the preview and never with the title.
    */
   machine?: string;
   /** The task's machine is not answering. The row stays, dimmed and marked,
@@ -198,9 +201,10 @@ export function TaskRow({
   const dim = archived || offline || state === "suspended" || state === "exited";
   const facts =
     !archived && worktreeFacts && worthShowing(worktreeFacts) ? worktreeFacts : null;
-  // Anything below the title makes the row a stack, and the trailing column has
-  // to align to the first line rather than to the middle of all of them.
-  const stacked = Boolean(preview) || facts !== null;
+  // Anything below the title makes the row a stack, and the dot has to align
+  // to the first line rather than to the middle of all of them. The machine
+  // label is drawn on the second line, so it makes one too.
+  const stacked = Boolean(preview) || Boolean(machine) || facts !== null;
   return (
     <button
       type="button"
@@ -240,50 +244,52 @@ export function TaskRow({
         className={stacked ? "mt-[5px]" : undefined}
       />
       <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <span
-          className={cn(
-            "truncate",
-            selected || state === "busy" || state === "attention" ? "font-medium" : "font-normal",
-          )}
-        >
-          {title}
+        {/* Each line carries its own trailing marks rather than the row having
+            one trailing column: a column is as wide as its widest line, so a
+            machine name beside the age took that width from the title too. */}
+        <span className="flex min-w-0 items-center gap-[9px]">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              selected || state === "busy" || state === "attention" ? "font-medium" : "font-normal",
+            )}
+          >
+            {title}
+          </span>
+          {archived ? (
+            <Archive size={11} aria-label="archived" className="flex-none text-subtle-foreground" />
+          ) : worktree ? (
+            <GitBranch size={11} className="flex-none text-subtle-foreground" />
+          ) : null}
+          {meta ? (
+            <span className="flex-none font-mono text-micro tracking-mono text-subtle-foreground">
+              {meta}
+            </span>
+          ) : null}
         </span>
-        {preview ? <span className="truncate text-xs text-subtle-foreground">{preview}</span> : null}
+        {preview || machine ? (
+          <span className="flex min-w-0 items-center gap-[9px]">
+            {/* Rendered when empty too: it is the spacer that holds the machine
+                against the trailing edge, under the age. */}
+            <span className="min-w-0 flex-1 truncate text-xs text-subtle-foreground">
+              {preview ?? ""}
+            </span>
+            {machine ? (
+              <span
+                className="flex flex-none text-micro text-subtle-foreground"
+                title={offline ? `${machine} is offline` : machine}
+              >
+                {/* The name truncates and the offline mark does not: a long
+                    name used to push the mark out of sight, which left the
+                    dimming as the only sign the machine had gone quiet. */}
+                <span className="max-w-24 truncate">{machine}</span>
+                {offline ? <span className="flex-none whitespace-pre"> · offline</span> : null}
+              </span>
+            ) : null}
+          </span>
+        ) : null}
         {facts ? <WorktreeLine facts={facts} /> : null}
       </span>
-      {archived ? (
-        <Archive
-          size={11}
-          aria-label="archived"
-          className={cn("flex-none text-subtle-foreground", stacked && "mt-[5px]")}
-        />
-      ) : worktree ? (
-        <GitBranch
-          size={11}
-          className={cn("flex-none text-subtle-foreground", stacked && "mt-[5px]")}
-        />
-      ) : null}
-      {machine ? (
-        <span
-          className={cn(
-            "max-w-20 flex-none truncate text-micro text-subtle-foreground",
-            stacked && "mt-1",
-          )}
-          title={offline ? `${machine} is offline` : machine}
-        >
-          {offline ? `${machine} · offline` : machine}
-        </span>
-      ) : null}
-      {meta ? (
-        <span
-          className={cn(
-            "flex-none font-mono text-micro tracking-mono text-subtle-foreground",
-            stacked && "mt-1",
-          )}
-        >
-          {meta}
-        </span>
-      ) : null}
     </button>
   );
 }

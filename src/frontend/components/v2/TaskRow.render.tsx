@@ -123,6 +123,21 @@ test("a row names its machine, and says when that machine is offline", () => {
   expect(row.className).toContain("text-sidebar-foreground");
 
   rerender(<TaskRow title="Fix the parser" machine="box" offline />);
-  expect(screen.getByText("box · offline")).toBeTruthy();
+  // The mark is a sibling of the name rather than part of its string, so a
+  // long name truncates without taking the mark with it.
+  expect(screen.getByTitle("box is offline").textContent).toBe("box · offline");
+  expect(screen.getByText("· offline").className).not.toContain("truncate");
   expect(screen.getByRole("option").className).toContain("text-muted-foreground");
+});
+
+// The machine label shares the second line with the preview, under the age,
+// so the title keeps the row's full width. Beside the age it took that width
+// from every line, the title included.
+test("the machine label sits on the preview's line, not the title's", () => {
+  render(<TaskRow title="Fix the parser" preview="Running tests" meta="4m" machine="box" />);
+
+  const titleLine = screen.getByText("Fix the parser").parentElement!;
+  expect(titleLine.textContent).toContain("4m");
+  expect(titleLine.textContent).not.toContain("box");
+  expect(screen.getByTitle("box").parentElement!.textContent).toContain("Running tests");
 });

@@ -5,7 +5,7 @@ description: One daemon (the hub) shows and drives the tasks of other daemons (p
 tags: [federation, remote, websocket, api, frontend, backend, multi-client]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T18:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-10T03:00:00Z }
 sources:
   - id: peers
     resource: ../../src/lib/federation/peers.ts
@@ -144,8 +144,15 @@ profiles, `@` paths and uploads on the project's machine. Reveal in Finder is
 hidden for a peer's task or project, since it would open Finder on the other
 machine's screen. An offline peer's project keeps only Delete.
 
-A peer that drops keeps its rows, dimmed and marked offline; its next snapshot
-replaces them.
+With peers, every task row names its machine, this machine's included, at
+the end of the row's second line under the age.[^task-164] It shares that line
+with the preview and never the title's: as a column beside the age it was as
+wide as its widest line, and cut every title short. A row with no preview
+gains a second line for it.
+
+A peer that drops keeps its rows, dimmed and marked offline (the label reads
+`<name> · offline`, and a long name truncates without taking the mark with
+it); its next snapshot replaces them.
 
 Each peer's daemon samples its own box and its `load` frames come down that
 peer's socket like any other. The browser keeps one load store per machine
@@ -174,3 +181,4 @@ so on a tailnet shared by several users another user's daemon is not found
 [^pty-context]: src/frontend/PtyContext.tsx
 [^task-159]: TASK-159 Federation: see and drive tasks on other machines from one CodeToaster
 [^task-160]: TASK-160 Authenticate access to the daemon
+[^task-164]: TASK-164 Federation: the task row's machine label moves to the second line, under the age
