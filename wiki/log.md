@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-09
+* **Update**: [System load sampler and rail meters](/modules/system-load.md) and [Federation across machines](/modules/federation.md) for TASK-162: one load store per machine fed from each machine's own socket, the rail showing the machine of the task on screen (at the composer, the chosen project's), and the machine named in each card's heading and meter's accessible name once there are peers.
 * **Update**: [Federation across machines](/modules/federation.md) for TASK-159.5: the symmetric layout, one `peers.json` for every machine (a self entry is skipped, matched by name or by address and port), Tailscale discovery (same-user devices only, found peers kept across restarts and forgotten after three readings without them) and its self-rename, the live peer list and its `machines` frame, project roots and keys that carry the machine, creating projects and tasks on a chosen machine, and Reveal in Finder hidden for peers.
 
 ## 2026-12-06

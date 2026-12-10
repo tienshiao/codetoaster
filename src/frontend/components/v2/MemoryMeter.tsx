@@ -20,6 +20,8 @@ export interface MemoryMeterProps {
   samples: readonly MemoryPoint[];
   intervalMs: number;
   capacity: number;
+  /** The machine these readings are from, once there are peers (TASK-162). */
+  machine?: string;
   open?: boolean;
   className?: string;
 }
@@ -34,7 +36,7 @@ function ofLabel(part: number, whole: number): string {
   return pu === wu ? `${pv} of ${w}` : `${p} of ${w}`;
 }
 
-function Card({ samples, intervalMs, capacity }: Omit<MemoryMeterProps, "open" | "className">) {
+function Card({ samples, intervalMs, capacity, machine }: Omit<MemoryMeterProps, "open" | "className">) {
   const windowMs = capacity * intervalMs;
   const shown = inWindow(samples, windowMs);
   const memory = shown.at(-1)?.memory ?? null;
@@ -50,7 +52,7 @@ function Card({ samples, intervalMs, capacity }: Omit<MemoryMeterProps, "open" |
 
   return (
     <>
-      <CardHeading title="Memory" high={high}>
+      <CardHeading title="Memory" machine={machine} high={high}>
         {cpuLabel(pct)} used{high ? " · high" : ""}
       </CardHeading>
       <PercentChart
@@ -113,7 +115,14 @@ function Card({ samples, intervalMs, capacity }: Omit<MemoryMeterProps, "open" |
  * used elsewhere — see `isHighMemory` — and it is said in the warning tone,
  * a boxed bold figure, and "high" in the value text.
  */
-export function MemoryMeter({ samples, intervalMs, capacity, open, className }: MemoryMeterProps) {
+export function MemoryMeter({
+  samples,
+  intervalMs,
+  capacity,
+  machine,
+  open,
+  className,
+}: MemoryMeterProps) {
   const memory = samples.at(-1)?.memory ?? null;
   const pct = memoryPercent(memory);
   const high = isHighMemory(memory);
@@ -125,12 +134,13 @@ export function MemoryMeter({ samples, intervalMs, capacity, open, className }: 
     <RailMeter
       caption="MEM"
       label="Memory"
+      machine={machine}
       valueNow={pct === null ? undefined : Math.round(pct * 10) / 10}
       valueText={valueText}
       high={high}
       graphic={<Sparkline samples={samples} intervalMs={intervalMs} high={high} value={pctOf} />}
       figure={cpuLabel(pct)}
-      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} />}
+      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} machine={machine} />}
       open={open}
       className={className}
     />

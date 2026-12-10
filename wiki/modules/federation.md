@@ -5,7 +5,7 @@ description: One daemon (the hub) shows and drives the tasks of other daemons (p
 tags: [federation, remote, websocket, api, frontend, backend, multi-client]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T18:00:00Z }
 sources:
   - id: peers
     resource: ../../src/lib/federation/peers.ts
@@ -145,8 +145,15 @@ hidden for a peer's task or project, since it would open Finder on the other
 machine's screen. An offline peer's project keeps only Delete.
 
 A peer that drops keeps its rows, dimmed and marked offline; its next snapshot
-replaces them. Its `load` frames are ignored, so the rail meters stay this
-machine's.
+replaces them.
+
+Each peer's daemon samples its own box and its `load` frames come down that
+peer's socket like any other. The browser keeps one load store per machine
+(`systemLoadOf`), and the rail's meters show the machine of the task on screen,
+or at the composer the chosen project's machine (TASK-162). Once there are
+peers each card's heading and each meter's accessible name say whose figures
+they are ("System load · air"), this machine included; a peer's drop empties
+its meters only.
 
 ## Trust
 

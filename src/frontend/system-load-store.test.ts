@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { SystemLoadStore } from "./system-load-store";
+import { SystemLoadStore, systemLoad, systemLoadOf } from "./system-load-store";
 import type { LoadSample } from "@/lib/xtmux/types";
 
 const sample = (at: number, cpu: number | null = 10): LoadSample => ({
@@ -55,4 +55,17 @@ test("a disconnect empties it, and tells subscribers", () => {
   // Nothing held, nothing to say.
   store.reset();
   expect(heard).toBe(1);
+});
+
+test("each machine has a store of its own, the same one every time it is asked", () => {
+  expect(systemLoadOf(undefined)).toBe(systemLoad);
+  const studio = systemLoadOf("studio");
+  expect(systemLoadOf("studio")).toBe(studio);
+  expect(studio).not.toBe(systemLoad);
+  expect(systemLoadOf("air")).not.toBe(studio);
+
+  studio.append({ type: "load", sample: sample(1, 80) });
+  expect(studio.get().samples.map((s) => s.cpu)).toEqual([80]);
+  expect(systemLoad.get().samples).toEqual([]);
+  expect(systemLoadOf("air").get().samples).toEqual([]);
 });

@@ -28,6 +28,8 @@ export interface DiskMeterProps {
   samples: readonly DiskPoint[];
   intervalMs: number;
   capacity: number;
+  /** The machine these readings are from, once there are peers (TASK-162). */
+  machine?: string;
   open?: boolean;
   className?: string;
 }
@@ -75,7 +77,7 @@ function Volume({
   );
 }
 
-function Card({ samples, intervalMs, capacity }: Omit<DiskMeterProps, "open" | "className">) {
+function Card({ samples, intervalMs, capacity, machine }: Omit<DiskMeterProps, "open" | "className">) {
   const windowMs = capacity * intervalMs;
   const shown = inWindow(samples, windowMs);
   const volumes = shown.at(-1)?.disk ?? [];
@@ -84,7 +86,7 @@ function Card({ samples, intervalMs, capacity }: Omit<DiskMeterProps, "open" | "
 
   return (
     <>
-      <CardHeading title="Disk space" high={low}>
+      <CardHeading title="Disk space" machine={machine} high={low}>
         {fullest ? `${bytesLabel(fullest.free)} free` : "–"}
         {low ? " · low" : ""}
       </CardHeading>
@@ -105,7 +107,14 @@ function Card({ samples, intervalMs, capacity }: Omit<DiskMeterProps, "open" | "
  * Low (under `LOW_DISK_BYTES` free on the fullest volume) is said in the
  * warning tone, a boxed bold figure, and "low" in the value text.
  */
-export function DiskMeter({ samples, intervalMs, capacity, open, className }: DiskMeterProps) {
+export function DiskMeter({
+  samples,
+  intervalMs,
+  capacity,
+  machine,
+  open,
+  className,
+}: DiskMeterProps) {
   const fullest = fullestVolume(samples.at(-1)?.disk ?? []);
   const low = isLowDisk(fullest?.free);
   const used = fullest ? usedFraction(fullest) : null;
@@ -116,12 +125,13 @@ export function DiskMeter({ samples, intervalMs, capacity, open, className }: Di
     <RailMeter
       caption="DISK"
       label="Disk space"
+      machine={machine}
       valueNow={used === null ? undefined : Math.round(used * 1000) / 10}
       valueText={valueText}
       high={low}
       graphic={<UsageBar fraction={used} high={low} />}
       figure={compactBytes(fullest?.free)}
-      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} />}
+      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} machine={machine} />}
       open={open}
       className={className}
     />

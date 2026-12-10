@@ -40,6 +40,8 @@ vi.mock("@/frontend/TaskContext", () => ({
     closeShell: stubs.closeShell,
     setViewedTask: stubs.setViewedTask,
     resolveWip: stubs.resolveWip,
+    self: "",
+    peers: [],
   }),
   taskStateOf: () => "idle",
   // The real projection over the real shape; it is pure, and stubbing it would

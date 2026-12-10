@@ -99,6 +99,18 @@ describe("the card", () => {
     screen.getByText("10");
   });
 
+  test("names the machine once there are peers, and only then", () => {
+    const { rerender } = render(
+      <SystemLoadIndicator open machine="studio" samples={readings([40])} intervalMs={2_000} capacity={300} />,
+    );
+    expect(document.querySelector("[data-machine]")?.textContent).toBe(" · studio");
+    screen.getByRole("meter", { name: "System load on studio" });
+
+    rerender(<SystemLoadIndicator open samples={readings([40])} intervalMs={2_000} capacity={300} />);
+    expect(document.querySelector("[data-machine]")).toBeNull();
+    meter();
+  });
+
   test("after a sleep, the peak is taken over the window drawn, not the whole ring", () => {
     // A 98% build, an hour asleep, then a quiet machine.
     const before: SystemLoadReading = { at: T0, cpu: 98, load: [1, 1, 1], cores: 10 };

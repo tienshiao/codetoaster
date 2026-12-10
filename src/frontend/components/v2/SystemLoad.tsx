@@ -25,6 +25,9 @@ export interface SystemLoadIndicatorProps {
   intervalMs: number;
   /** How many ticks the daemon keeps: the chart's window. */
   capacity: number;
+  /** The machine these readings are from, once there are peers (TASK-162).
+   * Named in the card's heading and the meter's name; absent, neither says. */
+  machine?: string;
   /** Controlled open state for the card. Only tests pass this. */
   open?: boolean;
   className?: string;
@@ -36,7 +39,8 @@ function Card({
   samples,
   intervalMs,
   capacity,
-}: Pick<SystemLoadIndicatorProps, "samples" | "intervalMs" | "capacity">) {
+  machine,
+}: Pick<SystemLoadIndicatorProps, "samples" | "intervalMs" | "capacity" | "machine">) {
   const windowMs = capacity * intervalMs;
   // After a sleep the ring reaches back past the window; a peak from before
   // it would describe something the chart does not show.
@@ -52,7 +56,7 @@ function Card({
 
   return (
     <>
-      <CardHeading title="System load" high={high}>
+      <CardHeading title="System load" machine={machine} high={high}>
         {cpuLabel(latest?.cpu)} CPU{high ? " · high" : ""}
       </CardHeading>
       <PercentChart
@@ -91,6 +95,7 @@ export function SystemLoadIndicator({
   samples,
   intervalMs,
   capacity,
+  machine,
   open,
   className,
 }: SystemLoadIndicatorProps) {
@@ -100,12 +105,13 @@ export function SystemLoadIndicator({
     <RailMeter
       caption="CPU"
       label="System load"
+      machine={machine}
       valueNow={cpu ?? undefined}
       valueText={cpu === null ? "CPU not measured yet" : `CPU ${cpuLabel(cpu)}${high ? ", high" : ""}`}
       high={high}
       graphic={<Sparkline samples={samples} intervalMs={intervalMs} high={high} value={cpuOf} />}
       figure={cpuLabel(cpu)}
-      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} />}
+      card={<Card samples={samples} intervalMs={intervalMs} capacity={capacity} machine={machine} />}
       open={open}
       className={className}
     />

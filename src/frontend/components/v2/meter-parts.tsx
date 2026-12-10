@@ -211,19 +211,30 @@ export function PercentChart<T extends { at: number }>({
   );
 }
 
-/** The card's first line: what it is, and the figure now. */
+/** The card's first line: what it is, on which machine once there are peers
+ * (TASK-162), and the figure now. */
 export function CardHeading({
   title,
+  machine,
   high,
   children,
 }: {
   title: string;
+  machine?: string;
   high: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="flex items-baseline gap-2">
-      <span className="min-w-0 flex-1 font-medium">{title}</span>
+      <span className="min-w-0 flex-1 truncate font-medium">
+        {title}
+        {machine ? (
+          <span data-machine="" className="font-normal text-muted-foreground">
+            {" · "}
+            {machine}
+          </span>
+        ) : null}
+      </span>
       <span className={cn("font-mono tracking-mono", high && "font-semibold")}>{children}</span>
     </div>
   );
@@ -242,6 +253,9 @@ export interface RailMeterProps {
   graphic: ReactNode;
   figure: string;
   card: ReactNode;
+  /** Whose figures these are, once there are peers (TASK-162): added to the
+   * meter's name, as the card's heading adds it to the title. */
+  machine?: string;
   /** Controlled open state for the card. Only tests pass this. */
   open?: boolean;
   className?: string;
@@ -254,6 +268,7 @@ export interface RailMeterProps {
 export function RailMeter({
   caption,
   label,
+  machine,
   valueNow,
   valueText,
   high,
@@ -268,7 +283,7 @@ export function RailMeter({
       <div
         role="meter"
         tabIndex={0}
-        aria-label={label}
+        aria-label={machine ? `${label} on ${machine}` : label}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={valueNow}

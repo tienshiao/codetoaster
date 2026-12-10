@@ -63,7 +63,7 @@ vi.mock("./layout-store", async (importOriginal) => ({
 }));
 
 const { TaskProvider, useTasks } = await import("./TaskContext");
-const { systemLoad } = await import("./system-load-store");
+const { systemLoad, systemLoadOf } = await import("./system-load-store");
 const { rootApi, taskRoot } = await import("./repo-root");
 const { queryClient } = await import("./query-client");
 
@@ -214,8 +214,11 @@ test("a notification from a peer is acknowledged on the peer's socket", () => {
   expect(stubs.local.sent).toEqual([]);
 });
 
-test("a peer's load frames do not reach this machine's meter", () => {
+test("a peer's load frames go to its own store, never this machine's", () => {
   const append = vi.spyOn(systemLoad, "append");
+  const boxAppend = vi.spyOn(systemLoadOf("box"), "append");
+  const boxReset = vi.spyOn(systemLoadOf("box"), "reset");
+  const localReset = vi.spyOn(systemLoad, "reset");
   mount();
   const sample = {
     at: 1,
@@ -227,8 +230,15 @@ test("a peer's load frames do not reach this machine's meter", () => {
   };
   deliver(stubs.box, { type: "load", sample } as ServerMessage);
   expect(append).not.toHaveBeenCalled();
+  expect(boxAppend).toHaveBeenCalledTimes(1);
   deliver(stubs.local, { type: "load", sample } as ServerMessage);
   expect(append).toHaveBeenCalledTimes(1);
+  expect(boxAppend).toHaveBeenCalledTimes(1);
+
+  // The peer dropping empties its meter, not this machine's.
+  act(() => stubs.box.subscriber?.onDisconnect?.());
+  expect(boxReset).toHaveBeenCalledTimes(1);
+  expect(localReset).not.toHaveBeenCalled();
 });
 
 test("a task nobody knows is pending until the peer answers or fails", () => {

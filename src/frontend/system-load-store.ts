@@ -75,7 +75,25 @@ export class SystemLoadStore {
   }
 }
 
+/** This machine's: the daemon serving the page. */
 export const systemLoad = new SystemLoadStore();
+
+// A peer's (TASK-162): its own daemon samples its own box and sends the feed
+// down the tunnelled socket like any other frame. One store each, made on
+// first use, so a peer's ticks never land in this machine's series. Kept when
+// a peer goes away: its socket's drop has already reset it to empty.
+const peerLoads = new Map<string, SystemLoadStore>();
+
+/** The store holding `machine`'s load; undefined is this machine. */
+export function systemLoadOf(machine: string | undefined): SystemLoadStore {
+  if (machine === undefined) return systemLoad;
+  let store = peerLoads.get(machine);
+  if (!store) {
+    store = new SystemLoadStore();
+    peerLoads.set(machine, store);
+  }
+  return store;
+}
 
 export function useSystemLoad(store: SystemLoadStore = systemLoad): SystemLoadState {
   return useSyncExternalStore(store.subscribe, store.get, store.get);

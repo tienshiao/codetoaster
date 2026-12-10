@@ -39,6 +39,8 @@ vi.mock("@/frontend/TaskContext", () => ({
     closeShell: vi.fn(),
     setViewedTask: vi.fn(),
     resolveWip: vi.fn(),
+    self: "",
+    peers: [],
   }),
   taskStateOf: () => "idle",
   taskDisplayNames: () => new Map(),

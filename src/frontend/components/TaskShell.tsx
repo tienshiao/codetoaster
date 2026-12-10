@@ -38,6 +38,7 @@ import {
   type TaskLayout,
 } from "@/frontend/layout-store";
 import { projectRoot, rootId, taskRoot, type RepoRoot } from "@/frontend/repo-root";
+import { machineLabel } from "@/frontend/machines";
 import { buildTaskSlug } from "@/frontend/utils/slug";
 import { patchComposerDraft, getComposerDraft } from "@/frontend/composer-draft-store";
 import type { ExplorerSection } from "@/frontend/explorer-store";
@@ -83,7 +84,8 @@ export function TaskShell({
   onTabEnsured,
   children,
 }: TaskShellProps) {
-  const { tasks, loaded, home, homeOf, openShell, closeShell, setViewedTask } = useTasks();
+  const { tasks, loaded, home, homeOf, openShell, closeShell, setViewedTask, self, peers } =
+    useTasks();
   const openTask = useOpenTask();
   const openComposer = useOpenComposer();
   const isMobile = useIsMobile();
@@ -350,6 +352,11 @@ export function TaskShell({
   // the failure the projection exists to prevent (naming.ts).
   const displayNames = useMemo(() => taskDisplayNames(tasks), [tasks]);
   const selected = tasks.find((t) => t.id === taskId);
+  // Whose load the rail's meters show (TASK-162): the machine of what is on
+  // screen — the task's, or at the composer the chosen project's, where the
+  // next task will run. Named in their cards once there are peers.
+  const loadMachine = taskId ? selected?.machine : composerProject?.machine;
+  const loadLabel = machineLabel(loadMachine, self, peers.length > 0);
   const { sendInput } = usePty();
   // The task's own address, as `useOpenTask` builds it: titled when the task is
   // in the list, the bare id (the whole address anyway) when it is not yet.
@@ -785,7 +792,7 @@ export function TaskShell({
               : ["no task"],
         }}
         explorerSections={explorerSections}
-        explorerRailFooter={<SystemLoad />}
+        explorerRailFooter={<SystemLoad machine={loadMachine} label={loadLabel} />}
         explorerTab={explorerSection}
         onExplorerTabChange={explorerPanel.setSection}
         explorerOpen={explorerOpen}

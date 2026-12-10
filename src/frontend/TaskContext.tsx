@@ -40,7 +40,7 @@ import { retainTaskViewStates } from "./view-state-store";
 import { ignoredEntriesOf } from "./utils/ignored-files";
 import { generateUUID } from "./utils/uuid";
 import { changePulses } from "./change-pulse-store";
-import { systemLoad } from "./system-load-store";
+import { systemLoadOf } from "./system-load-store";
 import type { FilesResponse } from "./types/file";
 import type { TaskState } from "./components/v2/StatusDot";
 import type {
@@ -538,14 +538,14 @@ export function TaskProvider({ children }: { children: ReactNode }) {
     const onMessage = (machine: MachineKey, message: ServerMessage) => {
       // Machine load (TASK-149), handed straight to its own store: it arrives
       // every two seconds, and nothing in this provider's state should
-      // re-render for it. This machine's only — the meter is about the box
-      // the page is served from, and a peer's would overwrite it.
+      // re-render for it. Each machine's into its own (TASK-162): the rail
+      // shows whichever machine the task on screen runs on.
       if (message.type === "loadHistory") {
-        if (machine === undefined) systemLoad.replace(message);
+        systemLoadOf(machine).replace(message);
         return;
       }
       if (message.type === "load") {
-        if (machine === undefined) systemLoad.append(message);
+        systemLoadOf(machine).append(message);
         return;
       }
       // The peer list changed (TASK-159.5). `PtyProvider` takes it before the
@@ -681,7 +681,7 @@ export function TaskProvider({ children }: { children: ReactNode }) {
           updateSlice(machine, (slice) =>
             slice.loaded || !slice.dropped ? { ...slice, loaded: false, dropped: true } : slice,
           );
-          if (machine === undefined) systemLoad.reset();
+          systemLoadOf(machine).reset();
         },
       }),
     );

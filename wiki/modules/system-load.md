@@ -5,7 +5,7 @@ description: One daemon-wide sampler reads machine CPU, memory (host_statistics6
 tags: [frontend, backend, websocket, v2, perf, remote]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-05T02:45:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-09T18:00:00Z }
 sources:
   - id: memory
     resource: ../../src/lib/machine-memory.ts
@@ -108,6 +108,8 @@ There is no HTTP route. The sampler reads the machine once per tick however many
 # In the browser
 
 `TaskProvider`'s socket subscriber hands both frames to `systemLoad`, a module store read through `useSyncExternalStore`. It is not in context state, because a sample every 2 s would re-render everything under the provider. It is not component state either, because the history arrives once per connection and `TaskShell` remounts on every navigation. `loadHistory` replaces the store, `load` appends and trims to `capacity`, and a disconnect empties it, so a stale figure is never shown as live. A `load` stamped the same as the newest held sample is a repeat and is dropped. One stamped earlier means the daemon's clock stepped back, and the series restarts from it rather than freezing the meter until the clock catches up.[^store]
+
+With [federation](/modules/federation.md) there is one store per machine: `systemLoadOf(machine)` returns `systemLoad` for this machine and a store made on first use for each peer, and each socket's frames and drop go to its own machine's store. `TaskShell` hands the rail the machine of the task on screen (at the composer, the chosen project's) and, once there are peers, its name, which each card adds to its heading and each meter to its accessible name (TASK-162).
 
 `components/SystemLoad.tsx` is the only reader. `TaskShell` passes it as `AppShell`'s `explorerRailFooter`, which `ExplorerRail` pins to its foot with `mt-auto`, so a tick re-renders the meter and not the shell.
 

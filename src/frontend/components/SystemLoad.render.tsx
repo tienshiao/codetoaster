@@ -30,6 +30,7 @@ vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
 
 const { TaskProvider } = await import("@/frontend/TaskContext");
 const { SystemLoad } = await import("./SystemLoad");
+const { systemLoad, systemLoadOf } = await import("@/frontend/system-load-store");
 
 const GiB = 2 ** 30;
 
@@ -80,4 +81,24 @@ test("the history on connect, then each tick, then a dash when the socket drops"
   // puts it back.
   act(() => stubs.subscriber!.onDisconnect!());
   for (const m of [cpu, memory, disk]) expect(figure(m)).toBe("–");
+});
+
+test("a peer's meters read the peer's store and say whose they are", () => {
+  systemLoadOf("studio").replace({
+    type: "loadHistory",
+    intervalMs: 2_000,
+    capacity: 300,
+    samples: [sample(1_000, 64)],
+  });
+  const { rerender } = render(<SystemLoad machine="studio" label="studio" />);
+  const cpu = screen.getByRole("meter", { name: "System load on studio" });
+  expect(figure(cpu)).toBe("64%");
+  expect(screen.getByRole("meter", { name: "Memory on studio" })).toBeTruthy();
+  expect(screen.getByRole("meter", { name: "Disk space on studio" })).toBeTruthy();
+
+  // Back to a task of this machine's: its own figures, and with no peers to
+  // tell apart, no name.
+  act(() => systemLoad.reset());
+  rerender(<SystemLoad />);
+  expect(figure(screen.getByRole("meter", { name: "System load" }))).toBe("–");
 });
