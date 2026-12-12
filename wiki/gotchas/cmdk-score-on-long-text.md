@@ -1,15 +1,18 @@
 ---
 type: Gotcha
 title: cmdk's fuzzy scorer is super-linear on long text
-description: cmdk's defaultFilter (command-score) backtracks, so scoring a row whose keywords hold a task's last message cost seconds per keystroke; the palette fuzzy-scores only words up to 128 characters and matches longer ones by whole query words.
+description: cmdk's defaultFilter (command-score) backtracks, so scoring a row whose keywords hold a task's last message cost seconds per keystroke; the palette fuzzy-scores only words up to 128 characters, matches longer ones by whole query words, and ranks and caps each section itself rather than letting cmdk mount every row.
 tags: [gotcha, cmdk, palette, performance]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T17:43:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-12-12T18:04:02Z }
 sources:
   - id: task-167
     resource: "../../backlog/tasks/task-167 - Command-palette-lags-on-every-keystroke-fuzzy-scoring-over-tasks-last-messages.md"
     title: "TASK-167 — Command palette lags on every keystroke: fuzzy scoring over tasks' last messages"
+  - id: task-168
+    resource: "../../backlog/tasks/task-168 - Palette-rank-and-cap-each-section-in-the-host-so-short-queries-stay-fast-in-repos-with-many-refs.md"
+    title: "TASK-168 — Palette: rank and cap each section in the host so short queries stay fast in repos with many refs"
   - id: palette-filter
     resource: ../../src/frontend/components/v2/palette-filter.ts
     title: src/frontend/components/v2/palette-filter.ts
@@ -31,7 +34,12 @@ Never hand cmdk's scorer prose. `filterByKeywords` in `palette-filter.ts` fuzzy-
 
 That is also the better answer for prose. As a subsequence, `se` occurs in nearly every kilobyte of English, so fuzzy matching over a message matched almost every row.[^task-167]
 
-What remains at one- to three-character queries is rendering. In a repository with hundreds of branches, about 1,100 rows stay mounted and cmdk re-sorts them on each keystroke. Memoizing the rows did not change it. The bounded fix is to rank and cap each section in the host.[^task-167]
+# Mounting every row
+
+Scoring was half of it. cmdk mounts every row it is given and re-sorts the DOM on each keystroke. In a repository with 741 branches and tags and 258 changed files, a one-letter query left about 1,100 rows mounted, which cost 90–175 ms per keystroke on the production build. Memoizing the rows did not change it.[^task-167]
+
+So cmdk no longer filters (`shouldFilter={false}`); it draws, navigates and pre-selects the first row. `rankGroups` in `palette-filter.ts` scores every row, ranks each section, and then cuts it to `SECTION_CAP` (10), with a line under the section saying how many more matched. It cuts after ranking, never before, so a branch 600th in the list is still the top hit for a precise query. Force-mounted rows, which a server search already narrowed, are kept as given. At an empty box nothing is ranked or cut. Keystrokes now take 13–21 ms with 30–46 rows mounted.[^task-168]
 
 [^task-167]: TASK-167 — Command palette lags on every keystroke: fuzzy scoring over tasks' last messages
+[^task-168]: TASK-168 — Palette: rank and cap each section in the host so short queries stay fast in repos with many refs
 [^palette-filter]: src/frontend/components/v2/palette-filter.ts

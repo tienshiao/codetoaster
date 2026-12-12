@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-12
+* **Update**: [cmdk's fuzzy scorer is super-linear on long text](/gotchas/cmdk-score-on-long-text.md) gains a Mounting every row section for TASK-168: cmdk no longer filters; rankGroups ranks each section and caps it at 10 after ranking, with a count of the rest.
 * **Creation**: [cmdk's fuzzy scorer is super-linear on long text](/gotchas/cmdk-score-on-long-text.md) for TASK-167: tasks' last messages cost seconds of scoring per palette keystroke; long keywords now match by whole query words, ranked below fuzzy hits.
 
 ## 2026-12-10

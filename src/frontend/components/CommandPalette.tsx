@@ -324,8 +324,8 @@ function OpenPalette({
     // Gated the same way, and for the same reason: `enabled: false` stops the
     // fetch at an empty box but not the cache for the last query's key, so the
     // previous search's hits are still there to be read. File rows are
-    // `forceMount` — they draw unfiltered and suppress the empty state with them
-    // — so an empty box has to mean an empty section explicitly.
+    // `forceMount` — the palette never filters them out, and at an empty box it
+    // filters nothing — so an empty box has to mean an empty section explicitly.
     //
     // Stale rows never draw *during* a search either: the data is keyed on the
     // query and `useFileSearch` keeps no placeholder, so a query in flight has

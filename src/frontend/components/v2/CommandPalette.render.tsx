@@ -208,3 +208,60 @@ test("a group with no rows is not drawn at all", () => {
   screen.getByText("Tasks");
   expect(screen.queryByText("Commits")).toBeNull();
 });
+
+test("a search ranks each section, and the best hit is the one Enter takes", () => {
+  // In the host's order the weak match comes first; ranked, the exact one does.
+  const groups: PaletteGroup[] = [
+    {
+      id: "refs",
+      label: "Refs",
+      items: [
+        { id: "ref:main-parser-tweaks", label: "main-parser-tweaks" },
+        { id: "ref:parser", label: "parser" },
+      ],
+    },
+  ];
+  const { onSelect } = open({ query: "parser", groups });
+
+  expect(screen.getAllByRole("option").map((r) => r.textContent)).toEqual([
+    "parser",
+    "main-parser-tweaks",
+  ]);
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expect(onSelect).toHaveBeenCalledWith(groups[0]!.items[1]);
+});
+
+test("a section that matched more than it draws says how many more, and the arrows skip that line", () => {
+  const items: PaletteItem[] = Array.from({ length: 25 }, (_, i) => ({
+    id: `ref:feature-${i}`,
+    label: `feature-${i}`,
+  }));
+  const { onSelect } = open({ query: "feature", groups: [{ id: "refs", label: "Refs", items }] });
+
+  expect(screen.getAllByRole("option")).toHaveLength(10);
+  screen.getByText("15 more — keep typing to narrow");
+
+  // Ten rows and a loop: the tenth ArrowDown wraps to the first row rather than
+  // landing on the line underneath.
+  for (let i = 0; i < 10; i++) fireEvent.keyDown(input(), { key: "ArrowDown" });
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expect(onSelect).toHaveBeenCalledWith(items[0]);
+});
+
+test("an empty box draws every row, uncapped", () => {
+  const items: PaletteItem[] = Array.from({ length: 25 }, (_, i) => ({
+    id: `change:${i}`,
+    label: `file-${i}.ts`,
+  }));
+  open({ groups: [{ id: "changes", label: "Changes", items }] });
+
+  expect(screen.getAllByRole("option")).toHaveLength(25);
+  expect(screen.queryByText(/more — keep typing/)).toBeNull();
+});
+
+test("a query nothing matches shows the empty state", () => {
+  open({ query: "zzzz" });
+
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  screen.getByText("No matches.");
+});

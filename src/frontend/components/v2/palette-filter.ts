@@ -1,4 +1,5 @@
 import { defaultFilter } from "cmdk";
+import type { PaletteGroup, PaletteItem } from "./CommandPalette";
 
 /**
  * The longest word the fuzzy scorer is given. cmdk's `defaultFilter`
@@ -84,4 +85,89 @@ function atWordStart(text: string, at: number): boolean {
   if (!WORD_CHAR.test(prev) || !WORD_CHAR.test(first)) return true;
   if (UNSPACED.test(prev) || UNSPACED.test(first)) return true;
   return /\p{Ll}/u.test(prev) && /\p{Lu}/u.test(first);
+}
+
+/**
+ * How many rows one section draws while searching. cmdk mounts every row it is
+ * given and re-sorts the DOM on each keystroke, so a repository with hundreds
+ * of branches put a thousand rows on screen for a one-letter query (TASK-168).
+ * The list shows about ten rows at a time; a section's eleventh-best hit is
+ * reached by typing one more letter, not by scrolling.
+ */
+export const SECTION_CAP = 10;
+
+/**
+ * The scoring haystack for one row.
+ *
+ * cmdk matches against an item's `value`, and `value` here is an id — a uuid
+ * behind a `task:` prefix, which is text no user types and which would make
+ * every task row match the query "task". So the id is kept for identity and
+ * the filter is pointed at this instead: the words that are actually on the
+ * row, plus whatever the builder added.
+ *
+ * The label and detail are cut to `LONG_KEYWORD`, so they are always
+ * fuzzy-scored: what the row shows never falls to the filter's prose path and
+ * its lower rank, however long a commit subject or a rename runs. Past that
+ * length the row has truncated them on screen anyway.
+ */
+export function haystack(item: PaletteItem): string[] {
+  const shown = [item.label, item.detail].map((word) => word?.slice(0, LONG_KEYWORD));
+  return [...shown, ...(item.keywords ?? [])].filter((word): word is string => !!word);
+}
+
+/** A section as the palette draws it: its rows ranked and capped, and how
+ * many more matched than it shows. */
+export interface RankedGroup<T extends PaletteItem> extends PaletteGroup<T> {
+  more: number;
+}
+
+/**
+ * The palette's sections for `query`: what cmdk's own filter did, done here so
+ * a section can be cut short *after* it is ranked.
+ *
+ * - A blank query changes nothing: the sections and their rows come back in
+ *   the host's order, uncapped, with the empty ones left out. The host already
+ *   keeps the long lists (refs, history, archived tasks) out of an empty box.
+ * - Otherwise each row is scored with `filterByKeywords`. Rows that do not
+ *   match are dropped, except force-mounted ones, which a server search already
+ *   narrowed and which keep their place. The rest are sorted best first, and
+ *   ties keep the host's order, so equal tasks stay in sidebar order.
+ * - Each section is then cut to `cap`, and `more` says how many it left out.
+ *   Cut after ranking, never before: a branch 600th in the list is still the
+ *   one a precise query puts first.
+ * - Sections are ordered by their best row, as cmdk ordered them, so the
+ *   pre-selected first row is the best hit of all.
+ */
+export function rankGroups<T extends PaletteItem>(
+  groups: readonly PaletteGroup<T>[],
+  query: string,
+  cap = SECTION_CAP,
+): RankedGroup<T>[] {
+  const search = query.trim();
+  if (!search) {
+    return groups.filter((g) => g.items.length > 0).map((g) => ({ ...g, more: 0 }));
+  }
+
+  const ranked: { group: RankedGroup<T>; best: number }[] = [];
+  for (const group of groups) {
+    const forced: T[] = [];
+    const scored: { item: T; score: number }[] = [];
+    let best = 0;
+    for (const item of group.items) {
+      const score = filterByKeywords(item.id, search, haystack(item));
+      best = Math.max(best, score);
+      if (item.forceMount) forced.push(item);
+      else if (score > 0) scored.push({ item, score });
+    }
+    // `Array.prototype.sort` is stable, which is what keeps ties in order.
+    scored.sort((a, b) => b.score - a.score);
+    const matched = [...forced, ...scored.map((s) => s.item)];
+    if (matched.length === 0) continue;
+    ranked.push({
+      group: { ...group, items: matched.slice(0, cap), more: Math.max(0, matched.length - cap) },
+      best,
+    });
+  }
+  ranked.sort((a, b) => b.best - a.best);
+  return ranked.map((r) => r.group);
 }

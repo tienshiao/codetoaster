@@ -461,8 +461,8 @@ export function refEntries(refs: GitRefsResponse | undefined): PaletteEntry[] {
  * Repository files, from the server's own search.
  *
  * `forceMount`, because the narrowing already happened: these rows *are* the
- * answer to the query, and running cmdk's fuzzy filter over them again would
- * drop results the server ranked. The full path is the label — a palette
+ * answer to the query, and running the palette's fuzzy filter over them again
+ * would drop results the server ranked. The full path is the label — a palette
  * listing six `index.ts` would otherwise be six identical rows.
  */
 export function fileEntries(results: readonly FileSearchResult[]): PaletteEntry[] {

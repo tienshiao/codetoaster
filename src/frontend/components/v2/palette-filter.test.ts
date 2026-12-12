@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { LONG_KEYWORD, filterByKeywords } from "./palette-filter";
+import { LONG_KEYWORD, filterByKeywords, rankGroups } from "./palette-filter";
+import type { PaletteGroup, PaletteItem } from "./CommandPalette";
 
 /** A last message long enough to be matched as prose rather than fuzzily. */
 const message =
@@ -84,5 +85,76 @@ describe("filterByKeywords", () => {
 
   test("a blank query matches nothing on the long path", () => {
     expect(filterByKeywords("task:1", "  ", ["Title", message])).toBe(0);
+  });
+});
+
+describe("rankGroups", () => {
+  const row = (id: string, label: string, extra: Partial<PaletteItem> = {}): PaletteItem => ({
+    id,
+    label,
+    ...extra,
+  });
+  const labels = (groups: { items: PaletteItem[] }[]) => groups.map((g) => g.items.map((i) => i.label));
+
+  test("a blank query returns the sections as given, uncapped, without the empty ones", () => {
+    const many = Array.from({ length: 30 }, (_, i) => row(`c:${i}`, `file-${i}`));
+    const groups: PaletteGroup[] = [
+      { id: "tabs", label: "Open tabs", items: [] },
+      { id: "changes", label: "Changes", items: many },
+    ];
+    const ranked = rankGroups(groups, "   ");
+    expect(ranked.map((g) => g.id)).toEqual(["changes"]);
+    expect(ranked[0]!.items).toHaveLength(30);
+    expect(ranked[0]!.more).toBe(0);
+  });
+
+  test("rows that do not match are dropped, and the rest are ranked best first", () => {
+    const groups: PaletteGroup[] = [
+      {
+        id: "refs",
+        label: "Refs",
+        items: [row("r:1", "main-parser-tweaks"), row("r:2", "sidebar"), row("r:3", "parser")],
+      },
+    ];
+    expect(labels(rankGroups(groups, "parser"))).toEqual([["parser", "main-parser-tweaks"]]);
+  });
+
+  test("ties keep the host's order", () => {
+    const groups: PaletteGroup[] = [
+      { id: "tasks", label: "Tasks", items: [row("t:b", "beta fix"), row("t:a", "alpha fix")] },
+    ];
+    // Same word, same position: equal scores, so sidebar order stands.
+    expect(labels(rankGroups(groups, "fix"))).toEqual([["beta fix", "alpha fix"]]);
+  });
+
+  test("a section is cut after ranking, so a row deep in the list is still the top hit", () => {
+    const branches = Array.from({ length: 700 }, (_, i) => row(`r:${i}`, `feature/branch-${i}`));
+    branches.splice(600, 0, row("r:wanted", "release/wallpaper"));
+    const [refs] = rankGroups([{ id: "refs", label: "Refs", items: branches }], "wallpaper", 10);
+    expect(refs!.items[0]!.label).toBe("release/wallpaper");
+  });
+
+  test("a capped section counts what it left out", () => {
+    const items = Array.from({ length: 25 }, (_, i) => row(`r:${i}`, `feature-${i}`));
+    const [refs] = rankGroups([{ id: "refs", label: "Refs", items }], "feature", 10);
+    expect(refs!.items).toHaveLength(10);
+    expect(refs!.more).toBe(15);
+  });
+
+  test("force-mounted rows are kept whatever the query, in the order given", () => {
+    const files = [
+      row("f:2", "src/zzz.ts", { forceMount: true }),
+      row("f:1", "src/aaa.ts", { forceMount: true }),
+    ];
+    const ranked = rankGroups([{ id: "files", label: "Files", items: files }], "qqqq");
+    expect(labels(ranked)).toEqual([["src/zzz.ts", "src/aaa.ts"]]);
+  });
+
+  test("sections are ordered by their best row", () => {
+    const groups: PaletteGroup[] = [
+      { id: "tasks", label: "Tasks", items: [row("t:1", "a parsed string")] },
+      { id: "refs", label: "Refs", items: [row("r:1", "parser")] },
+    ];
+    expect(rankGroups(groups, "parser").map((g) => g.id)).toEqual(["refs", "tasks"]);
   });
 });

@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Command } from "cmdk";
-import { LONG_KEYWORD, filterByKeywords } from "./palette-filter";
+import { rankGroups } from "./palette-filter";
 import { Search, type LucideIcon } from "lucide-react";
 import { KeyHint } from "./KeyHint";
 import { StatusDot, type TaskState } from "./StatusDot";
@@ -59,25 +59,6 @@ export interface CommandPaletteProps<T extends PaletteItem = PaletteItem> {
 }
 
 /**
- * The scoring haystack for one row.
- *
- * cmdk matches against an item's `value`, and `value` here is an id — a uuid
- * behind a `task:` prefix, which is text no user types and which would make
- * every task row match the query "task". So the id is kept for identity and
- * the filter below is pointed at this instead: the words that are actually on
- * the row, plus whatever the builder added.
- *
- * The label and detail are cut to `LONG_KEYWORD`, so they are always
- * fuzzy-scored: what the row shows never falls to the filter's prose path and
- * its lower rank, however long a commit subject or a rename runs. Past that
- * length the row has truncated them on screen anyway.
- */
-function haystack(item: PaletteItem): string[] {
-  const shown = [item.label, item.detail].map((word) => word?.slice(0, LONG_KEYWORD));
-  return [...shown, ...(item.keywords ?? [])].filter((word): word is string => !!word);
-}
-
-/**
  * The v2 command palette: a scrim, a query, and grouped rows over `cmdk`.
  *
  * Presentational. It knows nothing about tasks, tabs or commands — the host
@@ -90,6 +71,11 @@ function haystack(item: PaletteItem): string[] {
  * mousedown, and Escape read off the document through a ref. It sits near the
  * top of the window rather than centred, because the list grows downwards and a
  * centred panel would walk up the screen as results arrive.
+ *
+ * cmdk draws and navigates; it does not filter. `rankGroups` does that, so each
+ * section can be ranked and then cut short, and cmdk is told `shouldFilter`
+ * false: it mounts what it is given, in the order given, and still pre-selects
+ * the first row after every keystroke.
  */
 export function CommandPalette<T extends PaletteItem = PaletteItem>({
   open,
@@ -124,15 +110,10 @@ export function CommandPalette<T extends PaletteItem = PaletteItem>({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
+  // Once per keystroke or new data, not per render of the host.
+  const shown = useMemo(() => rankGroups(groups, query), [groups, query]);
+
   if (!open) return null;
-
-  const shown = groups.filter((g) => g.items.length > 0);
-
-  // A force-mounted row bypasses the filter, and bypasses the store that counts
-  // matches with it — so cmdk reports "nothing matched" while server-filtered
-  // file rows are on screen. Suppress the empty state whenever any such row
-  // exists rather than trusting a count that cannot see them.
-  const hasForceMounted = shown.some((g) => g.items.some((i) => i.forceMount));
 
   return createPortal(
     <div
@@ -152,7 +133,7 @@ export function CommandPalette<T extends PaletteItem = PaletteItem>({
         // cmdk renders it as a visually hidden <label>.
         label="Command palette"
         loop
-        filter={filterByKeywords}
+        shouldFilter={false}
         className={cn(
           "flex w-full max-w-[560px] flex-col overflow-hidden rounded-lg border border-border",
           "bg-popover font-sans text-sm leading-ui tracking-ui text-popover-foreground shadow-overlay",
@@ -172,20 +153,13 @@ export function CommandPalette<T extends PaletteItem = PaletteItem>({
         </div>
 
         <Command.List className="flex max-h-[320px] flex-col gap-px overflow-y-auto px-1 py-1.5">
-          {hasForceMounted ? null : (
-            <Command.Empty className="px-2.5 py-2 text-muted-foreground">{emptyLabel}</Command.Empty>
-          )}
+          {/* Without its own filter, cmdk counts the rows mounted, so this
+              shows exactly when nothing is on screen. */}
+          <Command.Empty className="px-2.5 py-2 text-muted-foreground">{emptyLabel}</Command.Empty>
           {shown.map((group) => (
             <Command.Group
               key={group.id}
               heading={group.label}
-              // cmdk hides a group during a search unless one of its *registered*
-              // items matched, and a force-mounted item registers nothing — so a
-              // section the server filtered would vanish the moment anything was
-              // typed. Force-mounting the group is what keeps it on screen, and
-              // it force-mounts its items in turn: a group is therefore either
-              // wholly server-filtered or wholly locally filtered, never mixed.
-              forceMount={group.items.some((i) => i.forceMount)}
               className={cn(
                 "[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-0.5 [&_[cmdk-group-heading]]:pt-1.5",
                 "[&_[cmdk-group-heading]]:text-micro [&_[cmdk-group-heading]]:font-semibold",
@@ -197,6 +171,12 @@ export function CommandPalette<T extends PaletteItem = PaletteItem>({
               {group.items.map((item) => (
                 <Row key={item.id} item={item} onSelect={onSelect} />
               ))}
+              {group.more > 0 ? (
+                // Not a `Command.Item`, so the arrow keys pass over it.
+                <div className="px-2.5 py-0.5 text-micro text-subtle-foreground">
+                  {group.more} more — keep typing to narrow
+                </div>
+              ) : null}
             </Command.Group>
           ))}
         </Command.List>
@@ -223,8 +203,6 @@ function Row<T extends PaletteItem>({
   return (
     <Command.Item
       value={item.id}
-      keywords={haystack(item)}
-      forceMount={item.forceMount}
       // The item, not the value cmdk hands back: the closure already has the
       // row, and nothing then depends on cmdk's normalisation of `value`.
       onSelect={() => onSelect(item)}
