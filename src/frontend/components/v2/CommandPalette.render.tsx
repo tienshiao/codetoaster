@@ -209,7 +209,7 @@ test("a group with no rows is not drawn at all", () => {
   expect(screen.queryByText("Commits")).toBeNull();
 });
 
-test("a search ranks the rows within a section, and Enter takes the top one", () => {
+test("a search ranks each section, and the best hit is the one Enter takes", () => {
   // In the host's order the weak match comes first; ranked, the exact one does.
   const groups: PaletteGroup[] = [
     {

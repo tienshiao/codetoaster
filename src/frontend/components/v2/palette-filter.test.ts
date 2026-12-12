@@ -150,11 +150,17 @@ describe("rankGroups", () => {
     expect(labels(ranked)).toEqual([["src/zzz.ts", "src/aaa.ts"]]);
   });
 
-  test("sections keep the host's order, whichever holds the better hit", () => {
-    // Refs holds the exact match and Tasks a weak one; Tasks still comes first,
-    // as it did when cmdk filtered.
+  test("sections are ordered by their best row", () => {
     const groups: PaletteGroup[] = [
       { id: "tasks", label: "Tasks", items: [row("t:1", "a parsed string")] },
+      { id: "refs", label: "Refs", items: [row("r:1", "parser")] },
+    ];
+    expect(rankGroups(groups, "parser").map((g) => g.id)).toEqual(["refs", "tasks"]);
+  });
+
+  test("sections whose best rows tie keep the host's order", () => {
+    const groups: PaletteGroup[] = [
+      { id: "tasks", label: "Tasks", items: [row("t:1", "parser")] },
       { id: "refs", label: "Refs", items: [row("r:1", "parser")] },
     ];
     expect(rankGroups(groups, "parser").map((g) => g.id)).toEqual(["tasks", "refs"]);

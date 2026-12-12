@@ -135,9 +135,11 @@ export interface RankedGroup<T extends PaletteItem> extends PaletteGroup<T> {
  * - Each section is then cut to `cap`, and `more` says how many it left out.
  *   Cut after ranking, never before: a branch 600th in the list is still the
  *   one a precise query puts first.
- * - The sections themselves stay in the host's order, as they did under
- *   cmdk: Tasks is always above Refs, whichever holds the better hit, so a
- *   section is where the eye already expects it.
+ * - Sections are ordered by their best row, so the pre-selected first row is
+ *   the best hit of all. Under cmdk they stayed in the host's order, and an
+ *   exact match in Refs or Files sat below weak matches in Tasks, which is
+ *   the thing the user found the palette never put on top. Ties keep the
+ *   host's order.
  */
 export function rankGroups<T extends PaletteItem>(
   groups: readonly PaletteGroup<T>[],
@@ -149,23 +151,26 @@ export function rankGroups<T extends PaletteItem>(
     return groups.filter((g) => g.items.length > 0).map((g) => ({ ...g, more: 0 }));
   }
 
-  const ranked: RankedGroup<T>[] = [];
+  const ranked: { group: RankedGroup<T>; best: number }[] = [];
   for (const group of groups) {
     const forced: T[] = [];
     const scored: { item: T; score: number }[] = [];
+    let best = 0;
     for (const item of group.items) {
-      if (item.forceMount) {
-        forced.push(item);
-        continue;
-      }
       const score = filterByKeywords(item.id, search, haystack(item));
-      if (score > 0) scored.push({ item, score });
+      best = Math.max(best, score);
+      if (item.forceMount) forced.push(item);
+      else if (score > 0) scored.push({ item, score });
     }
     // `Array.prototype.sort` is stable, which is what keeps ties in order.
     scored.sort((a, b) => b.score - a.score);
     const matched = [...forced, ...scored.map((s) => s.item)];
     if (matched.length === 0) continue;
-    ranked.push({ ...group, items: matched.slice(0, cap), more: Math.max(0, matched.length - cap) });
+    ranked.push({
+      group: { ...group, items: matched.slice(0, cap), more: Math.max(0, matched.length - cap) },
+      best,
+    });
   }
-  return ranked;
+  ranked.sort((a, b) => b.best - a.best);
+  return ranked.map((r) => r.group);
 }
