@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Command, defaultFilter } from "cmdk";
+import { Command } from "cmdk";
+import { LONG_KEYWORD, filterByKeywords } from "./palette-filter";
 import { Search, type LucideIcon } from "lucide-react";
 import { KeyHint } from "./KeyHint";
 import { StatusDot, type TaskState } from "./StatusDot";
@@ -65,17 +66,15 @@ export interface CommandPaletteProps<T extends PaletteItem = PaletteItem> {
  * every task row match the query "task". So the id is kept for identity and
  * the filter below is pointed at this instead: the words that are actually on
  * the row, plus whatever the builder added.
+ *
+ * The label and detail are cut to `LONG_KEYWORD`, so they are always
+ * fuzzy-scored: what the row shows never falls to the filter's prose path and
+ * its lower rank, however long a commit subject or a rename runs. Past that
+ * length the row has truncated them on screen anyway.
  */
 function haystack(item: PaletteItem): string[] {
-  return [item.label, item.detail, ...(item.keywords ?? [])].filter(
-    (word): word is string => !!word,
-  );
-}
-
-/** Ignore the id and score the words. `keywords` is never empty for a row built
- * by `palette-items.ts` — the fallback is for a hand-built one. */
-function filterByKeywords(value: string, search: string, keywords?: string[]): number {
-  return defaultFilter(keywords?.length ? keywords.join(" ") : value, search);
+  const shown = [item.label, item.detail].map((word) => word?.slice(0, LONG_KEYWORD));
+  return [...shown, ...(item.keywords ?? [])].filter((word): word is string => !!word);
 }
 
 /**

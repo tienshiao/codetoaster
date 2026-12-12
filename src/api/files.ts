@@ -51,7 +51,7 @@ const FILE_LIST_TTL_MS = 3000;
  * `git ls-files` for `dir`, at most once every few seconds.
  *
  * Both callers of `searchFiles` are per-keystroke — the composer behind a
- * 150ms debounce, the palette behind none at all — so a word typed into either
+ * 150ms debounce, the palette behind a 200ms one — so a word typed into either
  * one used to fork a git process per character and list the whole repository
  * each time. Nothing in a repository's file list changes meaningfully inside
  * three seconds of typing, and the query is re-matched against the cached list
