@@ -4,6 +4,7 @@ title: Agents message other tasks, on this machine or a federated peer
 status: To Do
 assignee: []
 created_date: '2026-12-14T16:44:00Z'
+updated_date: '2026-12-14T19:39:00Z'
 labels:
   - federation
   - agent
@@ -35,3 +36,9 @@ Tasks on different machines work on the same project, and some tickets can only 
 - [ ] #7 Behaviour for non-Claude profiles is decided and documented (send-only or gated PTY delivery)
 - [ ] #8 Route tests cover the send and inbox endpoints including 400, 404 and peer forwarding; the federation wiki page documents messaging
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Delivery recommendation from TASK-169.1 (Claude Code 2.1.346): use the session messaging socket. (1) The hook relay reports CLAUDE_CODE_MESSAGING_SOCKET to the daemon on every SessionStart; it is per-process (/tmp/cc-socks/<pid>.sock) and changes on resume. (2) The recipient daemon writes one NDJSON line {"type":"user","from":"<machine>/<task>","message":{"role":"user","content":"<text>"}}; no auth line needed on macOS, no ack comes back. It wakes an idle agent (new turn) and reaches a busy one at its next tool result. (3) writeTaskSettings must set crossSessionInbound explicitly (accept, or hold for the operator-approval mode): unset, a bypassPermissions task holds every message and raises a Notification. (4) The model never sees the from field, and is told to answer with SendMessage, which cannot reach another machine, so the text CodeToaster sends must carry its own header: sender task and machine, a message id (identical repeats are dropped), and the codetoaster command to reply with. (5) A delivered message fires UserPromptSubmit with the raw text as prompt, so hook state goes busy as usual. asyncRewake fallback not needed. Still open: Windows (named pipe, auth required) and non-Claude profiles.
+<!-- SECTION:NOTES:END -->
