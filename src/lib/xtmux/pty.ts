@@ -7,6 +7,7 @@ import { InlineImages } from "./inline-images";
 import { isOnlyChatter } from "./query-output";
 import type { ClientInfo, ServerMessage } from "./types";
 import { sendFrame } from "./socket";
+import { terminalEnv } from "./terminal-env";
 
 // Validate a client-reported terminal size. Messages are parsed from the wire,
 // so cols/rows can be anything (null, NaN, 0, floats, absurd values) — treat
@@ -25,7 +26,8 @@ export function sanitizeSize(cols: unknown, rows: unknown): { cols: number; rows
 
 export interface PtyOptions {
   cwd?: string;
-  // Merged over the PTY's own defaults ({ ...process.env, TERM }), so a caller
+  // Merged over the PTY's own defaults (process.env with the launching
+  // terminal's identity replaced by this one, terminal-env.ts), so a caller
   // can both add variables and remove inherited ones by naming them undefined.
   env?: Record<string, string | undefined>;
 }
@@ -202,7 +204,7 @@ export class Pty {
     // Spawn PTY
     this.proc = Bun.spawn(command, {
       cwd: options.cwd || undefined,
-      env: { ...process.env, TERM: "xterm-256color", ...options.env },
+      env: { ...process.env, ...terminalEnv(process.env), ...options.env },
       terminal: {
         cols: this.size.cols,
         rows: this.size.rows,

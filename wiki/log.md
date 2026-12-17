@@ -4,6 +4,9 @@
 * **Update**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-173.2: the Explorer's Subagents section beside Processes (shown once a task has any, the running count on the rail), the `subagent` tab keyed by agent id with its label outside the key, the read-only pane that reads on by offset and follows the end or holds the reader's place, the frame sent when a watched task's state moves, and why the watcher tests use a fake stream.
 * **Creation**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-173.1: the observed `<sessionId>/subagents/` layout and meta fields, what becomes an entry, the status ladder (files, then the parent's lifecycle and agent state, then the last Stop's `background_tasks` ids), the recursive watch on the transcript's directory and its `subagents` frame, and the two routes with offset reads of complete lines.
 
+## 2026-12-17
+* **Creation**: [PTYs inherit the launching terminal's identity](/gotchas/inherited-terminal-identity.md) for TASK-170: terminalEnv strips TERM_PROGRAM, TERMINFO, GHOSTTY_* and the like from every PTY and sets TERM and COLORTERM.
+
 ## 2026-12-12
 * **Update**: [cmdk's fuzzy scorer is super-linear on long text](/gotchas/cmdk-score-on-long-text.md) gains a Mounting every row section for TASK-168: cmdk no longer filters; rankGroups ranks each section and caps it at 10 after ranking, with a count of the rest.
 * **Creation**: [cmdk's fuzzy scorer is super-linear on long text](/gotchas/cmdk-score-on-long-text.md) for TASK-167: tasks' last messages cost seconds of scoring per palette keystroke; long keywords now match by whole query words, ranked below fuzzy hits.
