@@ -17,7 +17,7 @@ sources:
 
 # Symptom
 
-Programs in a task behave as if they ran in the terminal the daemon was started from. With a daemon launched from Ghostty, every agent saw `TERM_PROGRAM=ghostty`, `GHOSTTY_*` and Ghostty's `TERMINFO`, and Claude Code switched to its fullscreen renderer and chose Ghostty-only features (kitty graphics) that xterm.js does not answer.[^task-170]
+Programs in a task behave as if they ran in the terminal the daemon was started from. With a daemon launched from Ghostty, every agent saw `TERM_PROGRAM=ghostty`, `GHOSTTY_*` and Ghostty's `TERMINFO`, so any program that keys features off those variables was told it could use Ghostty's, which xterm.js does not have. (Claude Code 2.1.351 turned out to decide its image support from the XTVERSION reply rather than from `TERM_PROGRAM`, so this was not what kept its pictures away; see TASK-171.)[^task-170]
 
 # Cause
 

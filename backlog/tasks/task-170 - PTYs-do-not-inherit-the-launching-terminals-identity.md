@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-17T10:51:00Z'
-updated_date: '2026-12-17T10:59:00Z'
+updated_date: '2026-12-17T11:13:00Z'
 labels: []
 dependencies: []
 ordinal: 182000
@@ -14,7 +14,7 @@ ordinal: 182000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Every PTY (agent and shell) is spawned with the daemon's whole environment, so a daemon started from Ghostty hands TERM_PROGRAM=ghostty, TERM_PROGRAM_VERSION, GHOSTTY_*, TERMINFO and COLORTERM to every task. Programs then believe they run in Ghostty while they talk to xterm.js: Claude Code 2.1.351 switches to its fullscreen renderer and picks Ghostty-only features (kitty graphics) the terminal does not answer. The identity a PTY reports must be CodeToaster's, whatever terminal launched the daemon.
+Every PTY (agent and shell) is spawned with the daemon's whole environment, so a daemon started from Ghostty hands TERM_PROGRAM=ghostty, TERM_PROGRAM_VERSION, GHOSTTY_*, TERMINFO and COLORTERM to every task. Programs that key features off those variables then believe they run in Ghostty while they talk to xterm.js. The identity a PTY reports must be CodeToaster's, whatever terminal launched the daemon.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -35,6 +35,8 @@ Every PTY (agent and shell) is spawned with the daemon's whole environment, so a
 
 <!-- SECTION:NOTES:BEGIN -->
 Code review (/code-review high --fix): added TERM_FEATURES, COLORFGBG, GNOME_TERMINAL_SERVICE/SCREEN and the KONSOLE_ prefix. Its third finding was taken too: TERMINFO_DIRS is set by users and distributions (Nix, Homebrew ncurses), not terminals, so it now passes through; AC updated. VSCODE_* deliberately kept, since VS Code's GIT_ASKPASS depends on them. Verification: bun run test and typecheck clean; isolated server on 4599 started with TERM_PROGRAM=ghostty, GHOSTTY_SURFACE_ID and TERM_FEATURES planted, a shell task's env shows only TERM=xterm-256color and COLORTERM=truecolor. Side effect: Claude Code in a task no longer picks its fullscreen renderer from a Ghostty-launched daemon; /tui fullscreen turns it back on.
+
+Correction: an earlier note and the wiki page said the inherited TERM_PROGRAM switched Claude Code to its fullscreen renderer. It did not: the user has tui=fullscreen in their settings, and later probes showed fullscreen without TERM_PROGRAM. Claude Code 2.1.351 decides image support from the XTVERSION reply (TASK-171), not TERM_PROGRAM. The side effect noted above does not exist.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
