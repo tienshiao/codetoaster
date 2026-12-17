@@ -191,3 +191,60 @@ describe("ImageStream", () => {
     expect(captured).toEqual([]);
   });
 });
+
+// TASK-171: kitty graphics travel as APC G, and a program's copy of the
+// server's private viewer channel never reaches a viewer.
+describe("ImageStream: kitty graphics and the viewer channel", () => {
+  const KITTY = "\x1b_Ga=T,U=1,q=2,f=100,i=7;iVBORw0KGgo=\x1b\\";
+
+  test("an APC G is captured whole, across chunk boundaries", () => {
+    const { stream, captured } = capturing();
+    const out = pushAll(stream, ["a", KITTY.slice(0, 5), KITTY.slice(5, 20), KITTY.slice(20), "b"]);
+    expect(captured).toEqual([{ kind: "kitty", body: "a=T,U=1,q=2,f=100,i=7;iVBORw0KGgo=" }]);
+    expect(out).toEqual({ headless: "a<H1>b", clients: "a<C1>b" });
+  });
+
+  test("the 8-bit APC introducer and ST start and end one too", () => {
+    const { stream, captured } = capturing();
+    pushAll(stream, ["\x9fGa=q,i=1\x9c"]);
+    expect(captured).toEqual([{ kind: "kitty", body: "a=q,i=1" }]);
+  });
+
+  test("an APC that is not G passes through untouched", () => {
+    const { stream, captured } = capturing();
+    const out = pushAll(stream, ["\x1b_Xhello\x1b\\after"]);
+    expect(captured).toEqual([]);
+    expect(out).toEqual({ headless: "\x1b_Xhello\x1b\\after", clients: "\x1b_Xhello\x1b\\after" });
+  });
+
+  test("an APC abandoned by CAN is passed on as it was, then the CAN", () => {
+    const { stream, captured } = capturing();
+    const out = pushAll(stream, ["\x1b_Ga=q\x18x"]);
+    expect(captured).toEqual([]);
+    expect(out.clients).toBe("\x1b_Ga=q\x18x");
+  });
+
+  test("a program's own viewer-channel OSC is dropped from both sides", () => {
+    const { stream } = capturing();
+    const out = pushAll(stream, ["a\x1b]7377;img;1;1;1;AAAA\x1b\\b"]);
+    expect(out).toEqual({ headless: "ab", clients: "ab" });
+  });
+
+  // xterm reads the OSC number as an integer, and ends an OSC cut short by a
+  // bare ESC as if by ST, running its handler: neither may get one through.
+  test("nor gets through with leading zeros or cut short by an escape", () => {
+    const { stream } = capturing();
+    expect(pushAll(stream, ["a\x1b]07377;img;1;1;1;AAAA\x07b"])).toEqual({ headless: "ab", clients: "ab" });
+    expect(pushAll(stream, ["a\x1b]7377;img;1;1;1;AAAA\x1b[0mb"])).toEqual({ headless: "a\x1b[0mb", clients: "a\x1b[0mb" });
+  });
+
+  test("a RIS is reported where it sits in the stream", () => {
+    const events: string[] = [];
+    const stream = new ImageStream(
+      (c) => (events.push(c.kind), { headless: "", clients: "" }),
+      () => events.push("reset"),
+    );
+    stream.push("\x1b_Ga=q,i=1\x1b\\\x1bc\x1b_Ga=T,i=2\x1b\\");
+    expect(events).toEqual(["kitty", "reset", "kitty"]);
+  });
+});

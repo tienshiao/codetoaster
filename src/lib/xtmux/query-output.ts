@@ -47,6 +47,8 @@ const CHATTER = [
   "\\x1b\\[1[468]t",
   // DECRQSS and XTGETTCAP: DCS $ q Pt ST, DCS + q Pt ST
   "\\x1bP[$+]q[^\\x1b\\x07]*" + ST,
+  // Kitty graphics query (TASK-171): APC G with a=q, which stores nothing.
+  "\\x1b_G(?:[^;\\x1b]*,)?a=q[^\\x1b]*\\x1b\\\\",
   // Colour queries: OSC 4 ; n ; ? and OSC 10/11/12 ; ?
   "\\x1b\\](?:4;\\d+|1[0-2]);\\?" + ST,
   // --- Notifications ---

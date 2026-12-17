@@ -379,3 +379,12 @@ describe("restarting", () => {
     ]);
   });
 });
+
+// TASK-171: Claude Code draws image thumbnails only for a terminal it knows
+// by its XTVERSION name, so its own PTY introduces itself as Ghostty and turns
+// thumbnails on. Nothing else claims to be anything but CodeToaster.
+test("only the claude profile presents its terminal as Ghostty", () => {
+  expect(builtin("claude").terminal).toEqual({ name: "ghostty 1.4.0", env: { CLAUDE_CODE_IMAGE_THUMBNAILS: "1" } });
+  expect(builtin("shell").terminal).toBeUndefined();
+  expect(builtin("pi").terminal).toBeUndefined();
+});

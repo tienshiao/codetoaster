@@ -5,6 +5,7 @@
 * **Creation**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-173.1: the observed `<sessionId>/subagents/` layout and meta fields, what becomes an entry, the status ladder (files, then the parent's lifecycle and agent state, then the last Stop's `background_tasks` ids), the recursive watch on the transcript's directory and its `subagents` frame, and the two routes with offset reads of complete lines.
 
 ## 2026-12-17
+* **Creation**: [Images in the terminal](/modules/terminal-images.md) for TASK-171 (and TASK-98's pipeline it builds on): kitty graphics with Unicode placeholders, the private viewer OSC, XTVERSION, and the Ghostty identity of Claude Code's PTY.
 * **Creation**: [PTYs inherit the launching terminal's identity](/gotchas/inherited-terminal-identity.md) for TASK-170: terminalEnv strips TERM_PROGRAM, TERMINFO, GHOSTTY_* and the like from every PTY and sets TERM and COLORTERM.
 
 ## 2026-12-12

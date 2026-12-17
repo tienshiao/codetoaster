@@ -6,6 +6,9 @@ import { SearchAddon } from "@xterm/addon-search";
 import { ImageAddon } from "@xterm/addon-image";
 import { Upload } from "lucide-react";
 import { IMAGE_ADDON_OPTIONS, silenceTerminalQueries } from "./utils/terminal-queries";
+import { KittyPlaceholderAddon } from "./utils/kitty-placeholder-addon";
+import { OSC8_LINK_HANDLER } from "./utils/osc8-links";
+import { installPlaceholderWidths } from "../lib/xtmux/kitty-protocol";
 import {
   handleOsc52Clipboard,
   optionClickOptions,
@@ -404,6 +407,9 @@ export const XTerminal = forwardRef<TerminalHandle, XTerminalProps>(
         theme: terminalThemeRef.current,
         fontFamily: cssFontFamilyRef.current,
         ...(fontSizeRef.current ? { fontSize: fontSizeRef.current } : {}),
+        // OSC 8 hyperlinks a program prints (osc8-links.ts): without this,
+        // xterm asks with a blocking confirm() and opens even file:// URLs.
+        linkHandler: OSC8_LINK_HANDLER,
       });
       const fitAddon = new FitAddon();
       const webLinksAddon = new WebLinksAddon();
@@ -416,6 +422,13 @@ export const XTerminal = forwardRef<TerminalHandle, XTerminalProps>(
       // so the silencer registered after this wins over the addon's own DA1 and
       // XTSMGRAPHICS replies and the server's answers are the only ones.
       term.loadAddon(new ImageAddon(IMAGE_ADDON_OPTIONS));
+      // Kitty graphics placeholders: the server sends the images on a private
+      // OSC and this paints them over the U+10EEEE cells that name them. It
+      // answers no query, so where it sits against the silencer is moot.
+      term.loadAddon(new KittyPlaceholderAddon());
+      // The same cell widths for placeholder diacritics as the server's
+      // headless terminal, or a large placement's lines would differ.
+      installPlaceholderWidths(term);
       // The server's headless terminal answers DA, cursor-position and mode
       // queries for every viewer; this copy must not answer them too, or the
       // program reads a second reply as keystrokes.

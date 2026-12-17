@@ -8,6 +8,8 @@ import { isOnlyChatter } from "./query-output";
 import type { ClientInfo, ServerMessage } from "./types";
 import { sendFrame } from "./socket";
 import { terminalEnv } from "./terminal-env";
+import { installPlaceholderWidths } from "./kitty-protocol";
+import packageJson from "../../../package.json";
 
 // Validate a client-reported terminal size. Messages are parsed from the wire,
 // so cols/rows can be anything (null, NaN, 0, floats, absurd values) — treat
@@ -30,7 +32,12 @@ export interface PtyOptions {
   // terminal's identity replaced by this one, terminal-env.ts), so a caller
   // can both add variables and remove inherited ones by naming them undefined.
   env?: Record<string, string | undefined>;
+  /** The name the XTVERSION reply gives; TERMINAL_NAME when absent. */
+  terminalName?: string;
 }
+
+/** What a PTY says it is when asked (XTVERSION), unless its owner says otherwise. */
+export const TERMINAL_NAME = `CodeToaster(${packageJson.version})`;
 
 // A pseudo-terminal and the authoritative view of what it has painted. It
 // knows nothing about tasks, naming, or worktrees: what it is running is a
@@ -90,6 +97,9 @@ export class Pty {
       // a blinking one.
       cursorBlink: true,
     });
+    // Kitty placeholder diacritics are zero-width here, as in every viewer
+    // (kitty-protocol.ts), so a large placement's cells line up on both.
+    installPlaceholderWidths(this.terminal);
     this.serializeAddon = new SerializeAddon();
     this.terminal.loadAddon(this.serializeAddon);
     // Images (TASK-98): lifted out of the output below before either side
@@ -135,6 +145,17 @@ export class Pty {
     // parameters and a request never more than one, so that is the guard:
     // returning true here takes the built-in's place for the reflected form.
     this.terminal.parser.registerCsiHandler({ prefix: ">", final: "c" }, (params) => params.length > 1);
+
+    // XTVERSION: which terminal this is. xterm.js does not answer it, and a
+    // program that picks features by name (Claude Code draws its image
+    // thumbnails only for names it knows, TASK-171) is told what the PTY's
+    // owner chose, by default this daemon.
+    const terminalName = options.terminalName ?? TERMINAL_NAME;
+    this.terminal.parser.registerCsiHandler({ prefix: ">", final: "q" }, (params) => {
+      if ((params[0] ?? 0) !== 0) return false;
+      this.write(`\x1bP>|${terminalName}\x1b\\`);
+      return true;
+    });
 
     // OSC 777: notify;title;body
     this.terminal.parser.registerOscHandler(777, (data: string) => {

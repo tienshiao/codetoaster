@@ -30,11 +30,21 @@
  * so a program emitting the C1 bytes would otherwise be seen by the browser's
  * addon and not by us. Either terminator ends one: `ESC \` or the 8-bit ST
  * (U+009C), so a program using the latter cannot hold the stream open forever.
+ *
+ * Kitty graphics commands (`APC G … ST`, TASK-171) are captured the same way.
+ * Neither side would do anything with one — xterm.js ignores APC — but the
+ * server has to see each one before the text after it, because a program that
+ * asks `a=q` waits for the answer and a Primary DA it sent behind the query
+ * must not be answered first. Any other APC passes through untouched.
  */
+
+import { VIEWER_OSC } from "./kitty-protocol";
 
 export type Captured =
   | { kind: "sixel"; params: number[]; body: string }
-  | { kind: "iip"; body: string };
+  | { kind: "iip"; body: string }
+  /** A kitty graphics command: the APC body after its `G`. */
+  | { kind: "kitty"; body: string };
 
 export interface Substitute {
   /** What the headless terminal parses in the sequence's place. */
@@ -64,14 +74,21 @@ const SUB = "\x1a";
 // on them from anywhere, so this scanner has to as well.
 const C1_DCS = "\x90";
 const C1_OSC = "\x9d";
+const C1_APC = "\x9f";
 
 // What starts a sequence in ordinary text: ESC, or either C1 introducer.
-const TEXT_INTRO = /[\x1b\x90\x9d]/g;
+const TEXT_INTRO = /[\x1b\x90\x9d\x9f]/g;
 
 // What can end, or abort, a string body: CAN, SUB, ESC (an ST, or an escape
 // that abandons the string) and the 8-bit ST. OSC additionally ends on BEL.
 const DCS_BODY_STOP = /[\x18\x1a\x1b\x9c]/g;
 const OSC_BODY_STOP = /[\x07\x18\x1a\x1b\x9c]/g;
+
+// An OSC body addressed to the viewer channel. xterm reads the OSC number as
+// an integer, so leading zeros still reach the same handler.
+const VIEWER_OSC_BODY = new RegExp(`^0*${VIEWER_OSC}(?:;|$)`);
+
+type StringKind = "dcs" | "osc" | "apc";
 
 type State =
   | "text"
@@ -80,7 +97,9 @@ type State =
   | "dcs-body" // inside a DCS payload
   | "dcs-esc" // ESC seen inside a DCS payload: ST, or an abort
   | "osc-body" // inside an OSC payload
-  | "osc-esc"; // ESC seen inside an OSC payload
+  | "osc-esc" // ESC seen inside an OSC payload
+  | "apc-body" // inside an APC payload (kitty graphics is APC G)
+  | "apc-esc"; // ESC seen inside an APC payload
 
 export class ImageStream {
   private state: State = "text";
@@ -91,7 +110,14 @@ export class ImageStream {
   private sixel = false;
   private multipart: { header: string; parts: string[]; held: number } | null = null;
 
-  constructor(private readonly capture: (c: Captured) => Substitute | null) {}
+  /** `onReset` hears a RIS (`ESC c`) at its place in the stream, before any
+   * sequence after it is captured. A captured kitty command is handled here,
+   * synchronously, while the headless terminal parses the RIS on a later tick:
+   * a reset there would wipe an image transmitted just after it. */
+  constructor(
+    private readonly capture: (c: Captured) => Substitute | null,
+    private readonly onReset?: () => void,
+  ) {}
 
   push(chunk: string): Substitute {
     let headless = "";
@@ -118,6 +144,7 @@ export class ImageStream {
           if (c === ESC) this.state = "esc";
           else if (c === C1_DCS) this.begin("dcs-head");
           else if (c === C1_OSC) this.begin("osc-body");
+          else if (c === C1_APC) this.begin("apc-body");
           break;
         }
         case "esc": {
@@ -128,11 +155,15 @@ export class ImageStream {
           } else if (c === "]") {
             this.begin("osc-body");
             i++;
+          } else if (c === "_") {
+            this.begin("apc-body");
+            i++;
           } else if (c === ESC) {
             // ESC ESC: the first was nothing; the second starts over.
             both(ESC);
             i++;
           } else {
+            if (c === "c") this.onReset?.();
             both(ESC + c);
             i++;
             this.state = "text";
@@ -167,8 +198,11 @@ export class ImageStream {
           break;
         }
         case "dcs-body":
-        case "osc-body": {
-          const stop = this.state === "dcs-body" ? DCS_BODY_STOP : OSC_BODY_STOP;
+        case "osc-body":
+        case "apc-body": {
+          // APC ends where DCS does: xterm's parser treats both as strings
+          // closed by ST and abandoned by CAN, SUB or a fresh ESC.
+          const stop = this.state === "osc-body" ? OSC_BODY_STOP : DCS_BODY_STOP;
           stop.lastIndex = i;
           const m = stop.exec(chunk);
           const at = m ? m.index : n;
@@ -178,7 +212,7 @@ export class ImageStream {
           const c = chunk[at]!;
           i++;
           if (c === ESC) {
-            this.state = this.state === "dcs-body" ? "dcs-esc" : "osc-esc";
+            this.state = this.state === "dcs-body" ? "dcs-esc" : this.state === "osc-body" ? "osc-esc" : "apc-esc";
           } else if (c === CAN || c === SUB) {
             both(this.abort() + c);
           } else {
@@ -190,7 +224,8 @@ export class ImageStream {
           break;
         }
         case "dcs-esc":
-        case "osc-esc": {
+        case "osc-esc":
+        case "apc-esc": {
           const c = chunk[i]!;
           i++;
           if (c === "\\") {
@@ -212,7 +247,7 @@ export class ImageStream {
     return { headless, clients };
   }
 
-  private begin(state: "dcs-head" | "osc-body"): void {
+  private begin(state: "dcs-head" | "osc-body" | "apc-body"): void {
     this.state = state;
     this.head = "";
     this.pieces = [];
@@ -237,23 +272,36 @@ export class ImageStream {
   /** The introducer a sequence that has to be handed on is rebuilt with. Always
    * the 7-bit form, even for one that arrived with an 8-bit C1 introducer: the
    * two are the same sequence to every parser downstream. */
-  private intro(wasOsc: boolean): string {
-    return wasOsc ? ESC + "]" : ESC + "P" + this.head;
+  private intro(kind: StringKind): string {
+    return kind === "osc" ? ESC + "]" : kind === "apc" ? ESC + "_" : ESC + "P" + this.head;
+  }
+
+  private kind(): StringKind {
+    if (this.state === "osc-body" || this.state === "osc-esc") return "osc";
+    if (this.state === "apc-body" || this.state === "apc-esc") return "apc";
+    return "dcs";
   }
 
   private abort(): string {
-    const wasOsc = this.state === "osc-body" || this.state === "osc-esc";
+    const kind = this.kind();
     const dropped = this.overflow || this.sixel;
     const pieces = this.pieces;
     this.state = "text";
     this.pieces = [];
     // Nothing to hand on for an image or an overflowed sequence, so its body is
     // never joined back together.
-    return dropped ? "" : this.intro(wasOsc) + pieces.join("");
+    if (dropped) return "";
+    const body = pieces.join("");
+    // xterm ends an OSC cut short by a bare ESC as if by ST and runs its
+    // handler, so a program's viewer-channel OSC abandoned that way would still
+    // reach the viewers: drop it here as `end` does.
+    if (kind === "osc" && VIEWER_OSC_BODY.test(body)) return "";
+    return this.intro(kind) + body;
   }
 
   private end(terminator: string): Substitute {
-    const wasOsc = this.state === "osc-body" || this.state === "osc-esc";
+    const kind = this.kind();
+    const wasOsc = kind === "osc";
     const overflow = this.overflow;
     const pieces = this.pieces;
     this.state = "text";
@@ -262,7 +310,13 @@ export class ImageStream {
 
     const body = pieces.join("");
     let captured: Captured | null = null;
-    if (wasOsc) {
+    if (kind === "apc") {
+      if (body.startsWith("G")) captured = { kind: "kitty", body: body.slice(1) };
+    } else if (wasOsc) {
+      // The channel the server hands viewers kitty images on is the server's
+      // alone: a program writing it itself is dropped, so it cannot paint
+      // into a viewer what the server never saw (kitty-protocol.ts).
+      if (VIEWER_OSC_BODY.test(body)) return { headless: "", clients: "" };
       if (body.startsWith("1337;File=")) {
         captured = { kind: "iip", body: body.slice("1337;".length) };
       } else if (body.startsWith("1337;MultipartFile=")) {
@@ -287,7 +341,7 @@ export class ImageStream {
       captured = { kind: "sixel", params: this.head.slice(0, -1).split(";").map((p) => (p === "" ? 0 : Number(p))), body };
     }
     if (!captured) {
-      const raw = this.intro(wasOsc) + body + terminator;
+      const raw = this.intro(kind) + body + terminator;
       return { headless: raw, clients: raw };
     }
     // An image nobody could decode is dropped from both sides rather than

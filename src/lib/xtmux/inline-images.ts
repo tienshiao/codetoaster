@@ -30,6 +30,8 @@ import type { IBuffer, IDisposable, IMarker, Terminal } from "@xterm/headless";
 import type { SerializeAddon } from "@xterm/addon-serialize";
 import { encodePng, readImageHeader } from "./image-codec";
 import { IIP_SIZE_LIMIT, ImageStream, PIXEL_LIMIT, type Captured, type Substitute } from "./image-stream";
+import { KittyGraphics, type ClassicImage } from "./kitty-graphics";
+import { referencedImages } from "./kitty-protocol";
 
 /** The cell, in pixels, that images are laid out against on the server and
  * reported to programs asking how big a cell is. A viewer's real cell is
@@ -211,6 +213,8 @@ function lineOf(r: Record_): number {
 
 export class InlineImages implements IDisposable {
   readonly stream: ImageStream;
+  /** Kitty graphics (TASK-171): its own store, answers and viewer channel. */
+  readonly kitty: KittyGraphics;
   private nextId = 1;
   private pending = new Map<number, BoxedImage>();
   private records: Record_[] = [];
@@ -225,7 +229,15 @@ export class InlineImages implements IDisposable {
     private readonly reply: (data: string) => void,
     private readonly limits = { bytes: IMAGE_BYTES_LIMIT },
   ) {
-    this.stream = new ImageStream((captured) => this.substitute(captured));
+    // Kitty images are reset where the RIS sits in the stream, not when the
+    // headless terminal gets to it: their commands are handled synchronously
+    // as they are captured, so a reset on the parse would also take an image
+    // transmitted right after the RIS, which every viewer still holds.
+    this.stream = new ImageStream(
+      (captured) => this.substitute(captured),
+      () => this.kitty.reset(),
+    );
+    this.kitty = new KittyGraphics(reply, CELL, (image) => this.classic(image));
     // xterm's public API wraps every custom `CSI t` handler in a check of
     // this option and swallows the request unless the report is enabled, so
     // the handler below never runs without these. The built-in that would
@@ -250,6 +262,7 @@ export class InlineImages implements IDisposable {
       }),
       // Where the addon resets: RIS and DECSTR drop every image and put
       // sixel scrolling back to its default.
+      // (Kitty images are dropped on RIS by the stream, above.)
       parser.registerEscHandler({ final: "c" }, () => (this.reset(), false)),
       parser.registerCsiHandler({ intermediates: "!", final: "p" }, () => (this.reset(), false)),
       // Erase in display over an image's rows takes the image with it, as
@@ -285,8 +298,20 @@ export class InlineImages implements IDisposable {
   }
 
   private substitute(captured: Captured): Substitute | null {
+    if (captured.kind === "kitty") return this.kitty.handle(captured.body);
     const image = box(captured, this.nextId++, { cols: this.terminal.cols, rows: this.terminal.rows });
     if (!image) return null;
+    this.pending.set(image.id, image);
+    return { headless: placeholder(image.id), clients: iipSequence(image) };
+  }
+
+  /** A kitty image placed at the cursor: the same road as an iTerm inline
+   * image, with the box the kitty command asked for. */
+  private classic(img: ClassicImage): Substitute | null {
+    const boxW = img.cols * CELL.width;
+    const boxH = img.rows * CELL.height;
+    if (boxW * boxH >= PIXEL_LIMIT || img.bytes > IIP_SIZE_LIMIT) return null;
+    const image: BoxedImage = { id: this.nextId++, ...img };
     this.pending.set(image.id, image);
     return { headless: placeholder(image.id), clients: iipSequence(image) };
   }
@@ -448,6 +473,13 @@ export class InlineImages implements IDisposable {
    * the serializer assumes, and ends at the terminal's current ones, as it
    * guarantees; the reset between them keeps both true. */
   serialize(addon: SerializeAddon): string {
+    // Kitty images first: the viewer keeps them by id, and the placeholder
+    // cells that reference them are in the screen that follows.
+    const kitty = this.kitty.size === 0 ? "" : this.kitty.replay(referencedImages(this.terminal.buffer.active, this.terminal.cols));
+    return kitty + this.serializeScreen(addon);
+  }
+
+  private serializeScreen(addon: SerializeAddon): string {
     if (this.records.length === 0 && !this.displayMode) return addon.serialize();
     const internals = addon as unknown as Partial<SerializeInternals>;
     // These are the addon's private parts. Should a bump rename them, a

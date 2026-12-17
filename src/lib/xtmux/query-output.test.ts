@@ -18,6 +18,8 @@ const QUERIES: Array<[name: string, chunk: string]> = [
   ["a palette query", "\x1b]4;1;?\x1b\\"],
   // fish's opening burst, as pty-queries.test.ts sends it (TASK-83)
   ["fish's opening burst", "\x1b[?u\x1b[>0q\x1b]11;?\x1b\\\x1bP+q544e\x1b\\\x1b[0c"],
+  // Claude Code's graphics probe with its DA sentinel (TASK-171)
+  ["a kitty graphics query", "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c"],
   // Notifications: Claude Code's idle one arrives ~60s after the prompt went
   // quiet, and counted as output it reranked an untouched task (TASK-116).
   ["an OSC 9 notification", "\x1b]9;Claude is waiting for your input\x07"],
@@ -42,6 +44,8 @@ const OUTPUT: Array<[name: string, chunk: string]> = [
   ["a window resize", "\x1b[8;24;80t"],
   ["a BEL followed by text", "\x07hello"],
   ["a notification with real output", "\x1b]9;done\x07\x1b[2K\r> "],
+  // Transmitting an image is the program drawing, not asking.
+  ["a kitty image transmit", "\x1b_Ga=T,U=1,q=2,f=100,i=7;AAAA\x1b\\"],
 ];
 
 test.each(OUTPUT)("%s is output", (_name, chunk) => {

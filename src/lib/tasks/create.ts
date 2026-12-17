@@ -270,7 +270,10 @@ export class TaskCreation {
         // (TASK-27) wants the same task id to report under, and the same
         // scrub — a shell that ran `claude` by hand would otherwise hit the
         // inherited-marker problem the scrub exists for.
-        env: taskEnv(process.env, { taskId: id, port: this.host.port, origin: this.host.origin }),
+        env: { ...taskEnv(process.env, { taskId: id, port: this.host.port, origin: this.host.origin }), ...profile.terminal?.env },
+        // How the agent's own terminal introduces itself (TASK-171); shell
+        // tabs, spawned elsewhere, keep the daemon's name.
+        terminalName: profile.terminal?.name,
       });
     } catch (e) {
       this.host.store.delete(id);

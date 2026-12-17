@@ -182,7 +182,8 @@ export class TaskResumption {
         cols: options.cols,
         rows: options.rows,
         cwd: row.cwd,
-        env: taskEnv(process.env, { taskId: row.id, port: this.host.port, origin: this.host.origin }),
+        env: { ...taskEnv(process.env, { taskId: row.id, port: this.host.port, origin: this.host.origin }), ...profile.terminal?.env },
+        terminalName: profile.terminal?.name,
       },
     );
     this.host.adopt(pty, row.id);

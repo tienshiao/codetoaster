@@ -77,7 +77,26 @@ export interface AgentProfile {
   resume?: string[];
   /** Absent when the profile has no directory-scoped fallback rung. */
   continue?: string[];
+  /** How the agent's own PTY presents itself, when not as this daemon: the
+   * XTVERSION name and environment additions. Shell tabs beside it never get
+   * this. */
+  terminal?: AgentTerminal;
 }
+
+export interface AgentTerminal {
+  name: string;
+  env: Record<string, string>;
+}
+
+/** Claude Code 2.1 draws image thumbnails (kitty graphics with Unicode
+ * placeholders) only when this is set and the XTVERSION reply names Ghostty or
+ * kitty; a terminal it does not recognise gets the `[Image #1]` text alone. The
+ * daemon answers kitty graphics like Ghostty does, so the agent is told it is
+ * talking to Ghostty (TASK-171). Shells keep the honest name. */
+export const CLAUDE_TERMINAL: AgentTerminal = {
+  name: "ghostty 1.4.0",
+  env: { CLAUDE_CODE_IMAGE_THUMBNAILS: "1" },
+};
 
 export interface ProfileCapabilities {
   /** `start` mentions `{session_id}`, so we choose the id before the process
@@ -267,6 +286,7 @@ const CLAUDE_PROFILE: AgentProfile = {
   label: "Claude Code",
   bin: "claude",
   binEnv: "CODETOASTER_AGENT_BIN",
+  terminal: CLAUDE_TERMINAL,
   start: [
     "--session-id", "{session_id}",
     "--settings", "{settings}",
