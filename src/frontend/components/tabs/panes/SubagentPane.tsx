@@ -238,7 +238,7 @@ function ToolRow({
                 ? "failed"
                 : "done"
               : row.resultUnread
-                ? "done; its result was too large to read"
+                ? "done; its result is not shown here"
                 : "waiting for its result"
           }
         />
@@ -255,7 +255,7 @@ function ToolRow({
       <Pre text={call.input} truncated={call.truncated} className="text-muted-foreground" />
       {row.resultUnread ? (
         <p className="mt-1 border-t border-border pt-1 text-micro text-subtle-foreground">
-          Its result was too large to read here; it is in the transcript file.
+          Its result is not shown here. The agent has moved on, so it had one; it may have been too large to read.
         </p>
       ) : null}
       {result ? (

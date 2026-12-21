@@ -125,6 +125,22 @@ describe("SubagentPane", () => {
     expect(getViewState("subagent", view).expanded.has("u")).toBe(true);
   });
 
+  test("a call the agent wrote past without a result reads as done, not waiting", async () => {
+    lines.push(
+      { kind: "tool_use", key: "u", at, id: "toolu_1", name: "Read", input: JSON.stringify({ file_path: "shot.png" }) },
+      text("after", "That screenshot shows the bug."),
+      { kind: "tool_use", key: "u2", at, id: "toolu_2", name: "Bash", input: JSON.stringify({ command: "bun test" }) },
+    );
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    const read = await screen.findByText("Read");
+    const row = read.closest("button")!;
+    expect(row.querySelector('[title="done; its result is not shown here"]')).toBeTruthy();
+    const bash = screen.getByText("Bash").closest("button")!;
+    expect(bash.querySelector('[title="waiting for its result"]')).toBeTruthy();
+    fireEvent.click(row);
+    expect(screen.getByText(/Its result is not shown here/)).toBeTruthy();
+  });
+
   describe("scroll", () => {
     let scrollHeight: PropertyDescriptor | undefined;
     beforeEach(() => {
