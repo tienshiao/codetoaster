@@ -10,6 +10,7 @@ import { spaRoutes } from "./api/spa";
 import { removePidFile } from "./cli/daemon";
 import { formatDuration } from "./cli/duration";
 import { taskRoutes } from "./api/tasks";
+import { subagentRoutes } from "./api/subagents";
 import { uploadRoutes } from "./api/uploads";
 import { uploadsDir } from "./lib/uploads";
 import { profileRoutes } from "./api/profiles";
@@ -309,6 +310,7 @@ export function startServer(options?: ServerOptions) {
       // the origin check still runs first.
       ...compressRoutes(guardApiRoutes({
         ...taskRoutes,
+        ...subagentRoutes,
         ...uploadRoutes(uploadsRoot),
         ...profileRoutes,
         ...hookRoutes,

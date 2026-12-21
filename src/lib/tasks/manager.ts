@@ -21,6 +21,7 @@ import { builtinProfiles, type AgentProfile } from "../agent/profile";
 import { ProfileRegistry } from "../agent/profiles";
 import type { HookPayload } from "../agent/hook-state";
 import { CheckoutWatchers } from "./checkout-watchers";
+import { SubagentWatchers } from "./subagent-watchers";
 import { WorktreeStatusCache } from "./worktree-status";
 import { BootReconciler } from "./boot";
 import { TaskInfoProjection } from "./task-info";
@@ -109,6 +110,12 @@ export class TaskManager implements TaskHost {
   profiles = new ProfileRegistry(builtinProfiles());
   private readonly clients = new ClientRegistry(this);
   private readonly checkoutWatchers = new CheckoutWatchers(this);
+  // Live updates for the subagent view (TASK-173). Reconciled alongside the
+  // checkout watchers, from the same calls and under the same conditions.
+  private readonly subagentWatchers = new SubagentWatchers({
+    clientCount: () => this.clientCount(),
+    broadcast: (message) => this.broadcastToAll(message),
+  });
   private readonly worktreeStatuses = new WorktreeStatusCache(this);
   private readonly boot = new BootReconciler(this);
   private readonly projection = new TaskInfoProjection(this);
@@ -270,16 +277,24 @@ export class TaskManager implements TaskHost {
 
   reconcileWatchers(): void {
     this.checkoutWatchers.reconcileWatchers();
+    this.subagentWatchers.reconcileAll(this.store.list({ lifecycle: "live" }));
   }
 
   /** @internal — for the src/lib/tasks modules (TaskHost). */
   reconcileWatcher(row: TaskRow): void {
     this.checkoutWatchers.reconcileWatcher(row);
+    this.subagentWatchers.reconcile(row);
   }
 
   /** @internal — for the src/lib/tasks modules (TaskHost). */
   stopWatcher(taskId: string): void {
     this.checkoutWatchers.stopWatcher(taskId);
+    this.subagentWatchers.stop(taskId);
+  }
+
+  /** The tasks whose subagents are being watched (TASK-173). For tests. */
+  subagentWatchedTaskIds(): string[] {
+    return this.subagentWatchers.watchedTaskIds();
   }
 
   watchedTaskIds(): string[] {
@@ -292,6 +307,7 @@ export class TaskManager implements TaskHost {
 
   stopWatchers(): void {
     this.checkoutWatchers.stopWatchers();
+    this.subagentWatchers.stopAll();
   }
 
   // ------------------------------------------------------------------ tasks
@@ -444,6 +460,18 @@ export class TaskManager implements TaskHost {
 
   applyHook(taskId: string, payload: HookPayload): boolean {
     return this.hooks.applyHook(taskId, payload);
+  }
+
+  /** The background work the task's last `Stop` listed as outstanding
+   * (TASK-173), for the subagent list's status. */
+  backgroundTaskIds(taskId: string): ReadonlySet<string> | undefined {
+    return this.hooks.backgroundTaskIds(taskId);
+  }
+
+  /** When the task's running agent reported its session started (TASK-173),
+   * so the subagent list can tell an earlier process's leftovers apart. */
+  sessionStartedAt(taskId: string): number | undefined {
+    return this.hooks.sessionStartedAt(taskId);
   }
 
   getTask(taskId: string): TaskRow | undefined {

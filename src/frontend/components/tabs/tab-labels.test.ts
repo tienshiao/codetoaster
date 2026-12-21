@@ -62,6 +62,13 @@ test("a commit is labelled by the abbreviation git itself uses", () => {
   expect(commit.title).toBe("6ca79d1f0a2b3c4d5e6f");
 });
 
+test("a subagent is labelled by its description, or by a short id when reopened from its key", () => {
+  const labelled = presentTab({ kind: "subagent", agentId: "ac25038d08dbdc5e2", label: "Review the diff" });
+  expect(labelled).toMatchObject({ kind: "subagent", label: "Review the diff", closable: true });
+  expect(labelled.title).toContain("ac25038d08dbdc5e2");
+  expect(presentTab({ kind: "subagent", agentId: "ac25038d08dbdc5e2" }).label).toBe("agent ac25038");
+});
+
 test("the kind is carried through, since it is the strip's only colour", () => {
   expect(presentTab({ kind: "diffAll" }).kind).toBe("diffAll");
   expect(presentTab({ kind: "history" }).kind).toBe("history");

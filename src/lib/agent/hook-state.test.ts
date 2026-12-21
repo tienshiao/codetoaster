@@ -5,6 +5,7 @@ import {
   compactTriggerOf,
   endsCompaction,
   hasBackgroundWork,
+  backgroundIdsOf,
 } from "./hook-state";
 
 // The payloads captured live in the Phase 0 spike (docs/v2-architecture.md
@@ -336,5 +337,29 @@ describe("isHookPayload", () => {
     expect(isHookPayload(null)).toBe(false);
     expect(isHookPayload("Stop")).toBe(false);
     expect(isHookPayload(7)).toBe(false);
+  });
+});
+
+describe("backgroundIdsOf", () => {
+  test("names the outstanding entries of a Stop's list", () => {
+    expect(
+      backgroundIdsOf({
+        ...STOP,
+        background_tasks: [
+          { id: "a1", type: "subagent", status: "running" },
+          { id: "a2", type: "subagent", status: "pending" },
+          { id: "a3", type: "subagent", status: "completed" },
+          { id: 4, type: "subagent", status: "running" },
+          null,
+        ],
+      }),
+    ).toEqual(new Set(["a1", "a2"]));
+    expect(backgroundIdsOf({ ...STOP, background_tasks: [] })).toEqual(new Set());
+  });
+
+  test("says nothing for a payload without the list, or that is not a Stop", () => {
+    expect(backgroundIdsOf(STOP)).toBeUndefined();
+    expect(backgroundIdsOf({ ...STOP, background_tasks: "x" })).toBeUndefined();
+    expect(backgroundIdsOf({ ...SESSION_START, background_tasks: [] } as never)).toBeUndefined();
   });
 });

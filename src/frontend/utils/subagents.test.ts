@@ -1,0 +1,114 @@
+import { describe, expect, test } from "bun:test";
+import { runningCount, subagentLabel, subagentTree, toolSummary, transcriptRows } from "./subagents";
+import type { SubagentEntry, SubagentInfo } from "@/types/subagents";
+
+function agent(id: string, overrides: Partial<SubagentInfo> = {}): SubagentInfo {
+  return {
+    id,
+    agentType: "general-purpose",
+    description: null,
+    name: null,
+    parentAgentId: null,
+    depth: 1,
+    model: null,
+    background: true,
+    worktreePath: null,
+    workflowId: null,
+    status: "running",
+    startedAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  };
+}
+
+describe("subagentTree", () => {
+  test("nests children under their parent, oldest first at each level", () => {
+    const rows = subagentTree([
+      agent("c", { parentAgentId: "a", startedAt: 3 }),
+      agent("a", { startedAt: 1 }),
+      agent("b", { startedAt: 2 }),
+      agent("d", { parentAgentId: "a", startedAt: 2 }),
+    ]);
+    expect(rows.map((r) => [r.agent.id, r.depth])).toEqual([
+      ["a", 0],
+      ["d", 1],
+      ["c", 1],
+      ["b", 0],
+    ]);
+  });
+
+  test("an agent whose parent is not listed sits at the top", () => {
+    expect(subagentTree([agent("x", { parentAgentId: "gone" })]).map((r) => r.depth)).toEqual([0]);
+  });
+
+  test("a cycle still gives every agent one row", () => {
+    const rows = subagentTree([agent("a", { parentAgentId: "b" }), agent("b", { parentAgentId: "a" })]);
+    expect(rows.map((r) => r.agent.id).sort()).toEqual(["a", "b"]);
+  });
+});
+
+test("runningCount counts the running ones", () => {
+  expect(runningCount([agent("a"), agent("b", { status: "finished" }), agent("c", { status: "stopped" })])).toBe(1);
+  expect(runningCount(undefined)).toBe(0);
+});
+
+test("subagentLabel prefers the description, then name, type and id", () => {
+  expect(subagentLabel(agent("a1234567890", { description: "Review" }))).toBe("Review");
+  expect(subagentLabel(agent("a1234567890", { name: "code-review" }))).toBe("code-review");
+  expect(subagentLabel(agent("a1234567890"))).toBe("general-purpose");
+  expect(subagentLabel(agent("a1234567890", { agentType: null }))).toBe("agent a123456");
+});
+
+describe("toolSummary", () => {
+  test("takes the most telling field's first line", () => {
+    expect(toolSummary(JSON.stringify({ command: "ls -la\necho" }))).toBe("ls -la");
+    expect(toolSummary(JSON.stringify({ file_path: "/a/b.ts", limit: 3 }))).toBe("/a/b.ts");
+    expect(toolSummary(JSON.stringify({ pattern: "foo", path: "src" }))).toBe("src");
+  });
+
+  test("is empty for input it cannot read", () => {
+    expect(toolSummary("not json")).toBe("");
+    expect(toolSummary("{}")).toBe("");
+    expect(toolSummary("[1]")).toBe("");
+  });
+});
+
+describe("transcriptRows", () => {
+  const at = null;
+  test("pairs a call with its result, and keeps an orphan result on its own", () => {
+    const entries: SubagentEntry[] = [
+      { kind: "prompt", key: "p", at, text: "go" },
+      { kind: "tool_use", key: "u", at, id: "t1", name: "Read", input: "{}" },
+      { kind: "tool_result", key: "r", at, toolUseId: "t1", text: "ok", isError: false },
+      { kind: "tool_result", key: "o", at, toolUseId: "elsewhere", text: "?", isError: false },
+      { kind: "tool_use", key: "u2", at, id: "t2", name: "Bash", input: "{}" },
+    ];
+    const rows = transcriptRows(entries);
+    expect(rows.map((r) => (r.kind === "tool" ? `tool:${r.call.id}:${r.result?.text ?? "-"}` : r.entry.key))).toEqual([
+      "p",
+      "tool:t1:ok",
+      "o",
+      "tool:t2:-",
+    ]);
+  });
+});
+
+describe("transcriptRows and unread results", () => {
+  const at = null;
+  const use = (id: string): SubagentEntry => ({ kind: "tool_use", key: `u-${id}`, at, id, name: "Read", input: "{}" });
+  const res = (id: string): SubagentEntry => ({ kind: "tool_result", key: `r-${id}`, at, toolUseId: id, text: "ok", isError: false });
+
+  test("a call the agent has written past had its result, unread", () => {
+    const rows = transcriptRows([use("t1"), { kind: "text", key: "x", at, text: "Looked at it." }]);
+    expect(rows[0]).toMatchObject({ kind: "tool", resultUnread: true });
+  });
+
+  test("a call at the end, or in a batch whose results are still arriving, is waiting", () => {
+    const rows = transcriptRows([{ kind: "text", key: "x", at, text: "Reading both." }, use("t1"), use("t2"), res("t1")]);
+    expect(rows.map((r) => (r.kind === "tool" ? [r.call.id, !!r.result, !!r.resultUnread] : r.entry.key))).toEqual([
+      "x",
+      ["t1", true, false],
+      ["t2", false, false],
+    ]);
+  });
+});

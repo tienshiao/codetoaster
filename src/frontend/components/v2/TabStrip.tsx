@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { MouseEvent, PointerEvent, ReactNode, Ref } from "react";
 import {
+  Bot,
   Columns2,
   FileDiff,
   FileText,
@@ -22,7 +23,7 @@ import { chordHint, searchHint } from "@/frontend/keymap";
 import { cn } from "@/frontend/lib/utils";
 
 /** The §7.2 TabDescriptor kinds. */
-export type TabKind = "agent" | "shell" | "diff" | "diffAll" | "file" | "commit" | "history";
+export type TabKind = "agent" | "shell" | "diff" | "diffAll" | "file" | "commit" | "history" | "subagent";
 
 /** Tab kind is the only colour in the strip, so the map is part of the contract. */
 export const TAB_KINDS: Record<TabKind, { icon: LucideIcon; color: string }> = {
@@ -33,6 +34,7 @@ export const TAB_KINDS: Record<TabKind, { icon: LucideIcon; color: string }> = {
   file: { icon: FileText, color: "text-muted-foreground" },
   commit: { icon: GitCommitHorizontal, color: "text-chart-2" },
   history: { icon: GitBranch, color: "text-chart-2" },
+  subagent: { icon: Bot, color: "text-chart-4" },
 };
 
 export interface TabProps {

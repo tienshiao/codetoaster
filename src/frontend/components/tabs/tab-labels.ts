@@ -99,6 +99,18 @@ function presentOwnTab(descriptor: TabDescriptor): TabPresentation {
         title: descriptor.sha,
         closable: true,
       };
+
+    case "subagent":
+      // The description it was launched with is what a person recognises; a
+      // tab reopened from its key alone has only the id, cut to git's length.
+      return {
+        kind: "subagent",
+        label: descriptor.label || `agent ${descriptor.agentId.slice(0, 7)}`,
+        title: descriptor.label
+          ? `Subagent: ${descriptor.label} (${descriptor.agentId})`
+          : `Subagent ${descriptor.agentId}`,
+        closable: true,
+      };
   }
 }
 

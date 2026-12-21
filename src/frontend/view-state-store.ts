@@ -187,6 +187,16 @@ export interface PrefsViewState {
   treePreview: boolean;
 }
 
+/** `subagent:<id>` (TASK-173): where the transcript was left. `null` is
+ * following the end, which is where a fresh tab starts and where it stays
+ * while the user is at the bottom; a number is a place the user scrolled to
+ * and is held while new entries arrive below it. */
+export interface SubagentViewState {
+  scrollTop: number | null;
+  /** Entry keys the user opened: tool calls and thinking start collapsed. */
+  expanded: Set<string>;
+}
+
 export interface ViewStateShapes {
   diffAll: DiffAllViewState;
   diffFile: DiffFileViewState;
@@ -197,6 +207,7 @@ export interface ViewStateShapes {
   files: FilesViewState;
   explorer: ExplorerViewState;
   prefs: PrefsViewState;
+  subagent: SubagentViewState;
 }
 
 export type ViewSlotKind = keyof ViewStateShapes;
@@ -249,6 +260,7 @@ const DEFAULTS: { [K in ViewSlotKind]: () => ViewStateShapes[K] } = {
     worktree: null,
   }),
   prefs: () => ({ treeLineWrap: false, treePreview: true }),
+  subagent: () => ({ scrollTop: null, expanded: new Set() }),
 };
 
 /** What survives a reload, per kind. An allowlist rather than a denylist: a
@@ -302,6 +314,7 @@ const PERSISTED: { [K in ViewSlotKind]: ReadonlyArray<keyof ViewStateShapes[K] &
     "worktree",
   ],
   prefs: ["treeLineWrap", "treePreview"],
+  subagent: ["scrollTop", "expanded"],
 };
 
 /** Slots a closing tab may take with it. The others outlive every tab in the
@@ -313,6 +326,7 @@ const PRUNABLE: ReadonlySet<ViewSlotKind> = new Set<ViewSlotKind>([
   "file",
   "commit",
   "history",
+  "subagent",
 ]);
 
 // ── addressing ──────────────────────────────────────────────────────────────

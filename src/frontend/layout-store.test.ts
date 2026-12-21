@@ -225,10 +225,21 @@ test("descriptorFromKey round-trips every kind a tabKey can name", () => {
     diff("src/a.ts"),
     file("src/a.ts"),
     commit("abc123"),
+    { kind: "subagent", agentId: "ac25038d08dbdc5e2" },
   ];
   for (const descriptor of descriptors) {
     expect(descriptorFromKey(tabKey(descriptor))).toEqual(descriptor);
   }
+});
+
+test("a subagent tab is keyed by its id alone, so a relabelled reopen focuses the same tab", () => {
+  // TASK-173: the label is what the strip shows, not what the tab is.
+  expect(tabKey({ kind: "subagent", agentId: "a1", label: "Review" })).toBe("subagent:a1");
+  let layout = openTab(createLayout(), { kind: "subagent", agentId: "a1" });
+  layout = openTab(layout, { kind: "subagent", agentId: "a1", label: "Review" });
+  const tabs = layout.groups.flatMap((g) => g.tabs).filter((t) => t.descriptor.kind === "subagent");
+  expect(tabs).toHaveLength(1);
+  expect(tabs[0]!.descriptor).toEqual({ kind: "subagent", agentId: "a1", label: "Review" });
 });
 
 test("descriptorFromKey splits on the first colon, so a path may contain one", () => {

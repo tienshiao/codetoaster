@@ -1,5 +1,5 @@
 import { test, expect, describe } from "bun:test";
-import { invalidationsFor } from "./change-invalidation";
+import { invalidationsFor, subagentInvalidations } from "./change-invalidation";
 import type { ServerMessage } from "../lib/xtmux/types";
 
 /**
@@ -210,5 +210,19 @@ describe("invalidationsFor, ignored paths", () => {
     );
     expect(keys).not.toContainEqual(["tasks", "t1", "files"]);
     expect(keys).toContainEqual(["tasks", "project:web", "files"]);
+  });
+});
+
+describe("subagentInvalidations", () => {
+  test("stales the list, and the transcripts of the agents a frame names", () => {
+    expect(subagentInvalidations({ type: "subagents", taskId: "t1", agents: ["a1", "a2"] })).toEqual([
+      ["tasks", "t1", "subagents"],
+      ["tasks", "t1", "subagent-transcript", "a1"],
+      ["tasks", "t1", "subagent-transcript", "a2"],
+    ]);
+  });
+
+  test("a frame naming none is the parent's state moving: the list only", () => {
+    expect(subagentInvalidations({ type: "subagents", taskId: "t1", agents: [] })).toEqual([["tasks", "t1", "subagents"]]);
   });
 });

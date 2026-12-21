@@ -188,6 +188,11 @@ export type ServerMessage =
       ignored?: string[];
       gone?: string[];
     }
+  // Some of the task's subagents wrote to their files (TASK-173): one
+  // started, added a line or finished. Names them and carries nothing else;
+  // the client refetches the list, and the transcripts it is showing from the
+  // offset it got to.
+  | { type: "subagents"; taskId: string; agents: string[] }
   // Machine-wide load (TASK-149). The history goes to a socket once, as it
   // opens; every tick after that is one `load` to every client.
   | LoadHistoryMessage

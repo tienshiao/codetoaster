@@ -1,4 +1,5 @@
 import {
+  backgroundIdsOf,
   compactTriggerOf,
   endsCompaction,
   startsCompaction,
@@ -30,8 +31,28 @@ export class TaskHooks {
   // unknown again until its agent reports in.
   // The timers are `hookGraceTimers`, in activity.ts.
   private hookSeen: Set<string> = new Set();
+  // What the last `Stop` listed as still running behind the turn (TASK-173),
+  // for the subagent view's status. In memory like the rest: it is about the
+  // running process, and a restarted daemon has none until a `Stop` says.
+  private backgroundIds: Map<string, ReadonlySet<string>> = new Map();
+  // When the running process's session started (TASK-173): a resume keeps the
+  // session's `subagents/` directory, so an unfinished agent last written
+  // before this was left by a process that is gone.
+  private sessionStarts: Map<string, number> = new Map();
 
   constructor(private readonly host: TaskHost) {}
+
+  /** The ids the task's last `Stop` listed as outstanding background work, or
+   * undefined when no `Stop` carrying the list has arrived from this process. */
+  backgroundTaskIds(taskId: string): ReadonlySet<string> | undefined {
+    return this.backgroundIds.get(taskId);
+  }
+
+  /** When the task's running agent reported its session started, or undefined
+   * when it has not since this daemon started. */
+  sessionStartedAt(taskId: string): number | undefined {
+    return this.sessionStarts.get(taskId);
+  }
 
   /** Whether the task's running agent has reported a hook. */
   hasSeenHook(taskId: string): boolean {
@@ -46,6 +67,8 @@ export class TaskHooks {
     this.hookSeen.delete(taskId);
     this.compactTriggers.delete(taskId);
     this.compactingFromBackground.delete(taskId);
+    this.backgroundIds.delete(taskId);
+    this.sessionStarts.delete(taskId);
   }
 
   /** Apply one hook payload to a task (§4.2). False when there is no such
@@ -73,6 +96,12 @@ export class TaskHooks {
       void this.host.recordSetupOutcome(taskId).catch(() => {});
     }
     this.host.disarmHookGrace(taskId);
+    const background = backgroundIdsOf(payload);
+    if (background) this.backgroundIds.set(taskId, background);
+    // A compaction's SessionStart is the same process carrying on.
+    if (payload.hook_event_name === "SessionStart" && payload.source !== "compact") {
+      this.sessionStarts.set(taskId, Date.now());
+    }
     // A compaction is two hooks: PreCompact names the trigger, and the
     // SessionStart that ends it is the one that has to decide what the agent
     // comes back as. Nothing in the second payload says which kind it was, so

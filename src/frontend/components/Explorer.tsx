@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
 import {
+  Bot,
   Cpu,
   FileDiff,
   Files,
@@ -14,6 +15,7 @@ import type { ExplorerRailItem } from "@/frontend/components/v2/ExplorerRail";
 import { Select } from "@/frontend/components/v2/Select";
 import { BacklogSection } from "@/frontend/components/BacklogSection";
 import { ProcessesSection } from "@/frontend/components/ProcessesSection";
+import { SubagentsSection } from "@/frontend/components/SubagentsSection";
 import {
   ExplorerError,
   ExplorerLoading,
@@ -24,6 +26,8 @@ import { FileTree as WorkspaceFileTree } from "@/frontend/components/file/FileTr
 import { CommitList } from "@/frontend/components/git/CommitList";
 import { RefSidebar, type RefSidebarHeadExpanded } from "@/frontend/components/git/RefSidebar";
 import { useBacklog } from "@/frontend/hooks/use-backlog";
+import { useSubagents } from "@/frontend/hooks/use-subagents";
+import { runningCount } from "@/frontend/utils/subagents";
 import { useGitHistory } from "@/frontend/hooks/use-git-history";
 import { useRevealMenu } from "@/frontend/hooks/use-reveal";
 import { useTaskDiff } from "@/frontend/hooks/use-task-diff";
@@ -70,6 +74,7 @@ const SECTION_ICONS: Record<ExplorerSection, LucideIcon> = {
   Refs: GitBranch,
   Backlog: ListTodo,
   Processes: Cpu,
+  Subagents: Bot,
 };
 
 /**
@@ -115,19 +120,29 @@ export function useExplorerRail(
   // being browsed is still the task's, and its processes are the task's
   // (TASK-138.2).
   const processes = (root != null && baseRoot(root).kind === "task") || section === "Processes";
+  // Subagents (TASK-173) are a task's too, and appear once it has any: most
+  // tasks never fan out, and an item that always opens onto "No subagents" is
+  // the false promise Backlog's rule avoids. The count is how many are
+  // running, on the rail so it reads with the panel shut. A browsed worktree
+  // is still the task's, so the list is asked of the base root.
+  const subagentRoot = root != null && baseRoot(root).kind === "task" ? baseRoot(root) : null;
+  const agents = useSubagents(subagentRoot).data?.agents;
+  const subagents = (agents?.length ?? 0) > 0 || section === "Subagents";
+  const running = runningCount(agents);
   return useMemo(
     () =>
       EXPLORER_SECTIONS.filter(
         (label) =>
           (label !== "Backlog" || backlog) &&
           (label !== "Changes" || changes) &&
-          (label !== "Processes" || processes),
+          (label !== "Processes" || processes) &&
+          (label !== "Subagents" || subagents),
       ).map((label) => ({
         label,
         icon: SECTION_ICONS[label],
-        count: label === "Changes" ? count : undefined,
+        count: label === "Changes" ? count : label === "Subagents" ? running : undefined,
       })),
-    [count, backlog, changes, processes],
+    [count, backlog, changes, processes, subagents, running],
   );
 }
 
@@ -166,6 +181,9 @@ export function Explorer({
     [onOpenTab, chosen],
   );
   const preview = usePreviewOpen(openTab);
+  // Subagent tabs are the task's whatever worktree is chosen, so they open
+  // through the unstamped `onOpenTab`.
+  const subagentPreview = usePreviewOpen(onOpenTab);
 
   if (root == null) {
     return (
@@ -178,6 +196,7 @@ export function Explorer({
   // Processes are the task's whatever is being browsed, so they neither read
   // the chosen worktree nor show the picker.
   if (section === "Processes") return <ProcessesSection root={root} />;
+  if (section === "Subagents") return <SubagentsSection root={baseRoot(root)} {...subagentPreview} />;
 
   // One tree whether or not the picker shows: the list arrives after the
   // first render and a subagent can add a worktree at any poll, and wrapping
@@ -207,7 +226,7 @@ function SectionBody({
   backlogTab,
   onBacklogTabChange,
 }: {
-  section: Exclude<ExplorerSection, "Processes">;
+  section: Exclude<ExplorerSection, "Processes" | "Subagents">;
   root: RepoRoot;
   preview: PreviewOpen;
   onOpenTab: (descriptor: TabDescriptor, options?: OpenOptions) => void;

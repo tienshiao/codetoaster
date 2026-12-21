@@ -141,3 +141,19 @@ function keysFor(
   // showing exactly what it should.
   return keys;
 }
+
+/**
+ * What a `subagents` frame stales (TASK-173): the task's subagent list always,
+ * since an agent writing can be one starting or finishing, and the transcript
+ * of each agent the frame names. A frame naming none is the parent's state
+ * moving, which changes statuses and nothing anyone wrote.
+ *
+ * Invalidating a transcript makes a mounted one read on from its offset; one
+ * nobody has open is only marked stale.
+ */
+export function subagentInvalidations(message: Extract<ServerMessage, { type: "subagents" }>): QueryKey[] {
+  return [
+    taskKeys.subagents(message.taskId),
+    ...message.agents.map((agentId) => taskKeys.subagentTranscript(message.taskId, agentId)),
+  ];
+}

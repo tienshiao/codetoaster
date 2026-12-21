@@ -10,7 +10,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { sessionDisplayNames } from "../lib/xtmux/naming";
-import { invalidationsFor } from "./change-invalidation";
+import { invalidationsFor, subagentInvalidations } from "./change-invalidation";
 import { queryClient } from "./query-client";
 import { taskKeys } from "./query-keys";
 import { playNotificationSound } from "./hooks/use-notification-sound";
@@ -638,6 +638,29 @@ export function TaskProvider({ children }: { children: ReactNode }) {
         // everything, and lighting every row says nothing about where.
         for (const id of roots) {
           changePulses.record(id, message.files ?? [], message.ignored ?? []);
+        }
+        return;
+      }
+
+      // A task's subagents wrote, or its agent's state moved under their
+      // statuses (TASK-173). Task ids are unique across machines, so the task
+      // id alone addresses the caches, as it does for `changed`.
+      if (message.type === "subagents") {
+        for (const queryKey of subagentInvalidations(message)) {
+          // React Query folds an invalidation into a first load still in
+          // flight, so a line written after the server read the file would be
+          // lost until the next write — never, for an agent that has just
+          // finished. Ask again once that load lands.
+          const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+          const firstLoad =
+            query?.state.fetchStatus === "fetching" && query.state.data === undefined ? query.promise : undefined;
+          void queryClient.invalidateQueries({ queryKey });
+          if (firstLoad) {
+            void firstLoad.then(
+              () => queryClient.invalidateQueries({ queryKey }),
+              () => {},
+            );
+          }
         }
         return;
       }

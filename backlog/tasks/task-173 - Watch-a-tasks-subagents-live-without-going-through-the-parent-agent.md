@@ -1,9 +1,11 @@
 ---
 id: TASK-173
 title: Watch a task's subagents live, without going through the parent agent
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-21T16:45:00Z'
+updated_date: '2026-12-21T22:02:00Z'
 labels:
   - agent
   - frontend
@@ -23,7 +25,13 @@ A task whose agent fans out into subagents (code reviews, Explore, workflows) sh
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A task's subagents, including nested and workflow agents, can be listed and their transcripts followed live from the browser without interacting with the parent agent
-- [ ] #2 Works for a task on a federated peer as well as on this machine
-- [ ] #3 A Claude Code version that changes or omits these files degrades to an empty list, never to an error in the task or the hook path
+- [x] #1 A task's subagents, including nested and workflow agents, can be listed and their transcripts followed live from the browser without interacting with the parent agent
+- [x] #2 Works for a task on a federated peer as well as on this machine
+- [x] #3 A Claude Code version that changes or omits these files degrades to an empty list, never to an error in the task or the hook path
 <!-- AC:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done through TASK-173.1 (server: files, status, watcher, routes) and TASK-173.2 (Explorer section and subagent tab). Peer tasks work through the existing proxy by construction; not exercised against a live peer.
+<!-- SECTION:FINAL_SUMMARY:END -->

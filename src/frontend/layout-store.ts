@@ -34,7 +34,11 @@ export type TabDescriptor =
       worktree?: string;
     }
   | { kind: "commit"; sha: string }
-  | { kind: "history" };
+  | { kind: "history" }
+  /** One subagent's conversation (TASK-173). `label` is what the strip shows,
+   * the description it was launched with; it is not part of the key, so a
+   * tab reopened from `?tab=` has none and falls back to the id. */
+  | { kind: "subagent"; agentId: string; label?: string };
 
 /** The descriptor kinds that read a working tree, and so can be rooted at
  * another worktree. */
@@ -107,6 +111,8 @@ export function tabKey(descriptor: TabDescriptor): string {
       return `file:${descriptor.path}`;
     case "commit":
       return `commit:${descriptor.sha}`;
+    case "subagent":
+      return `subagent:${descriptor.agentId}`;
   }
 }
 
@@ -167,6 +173,8 @@ export function descriptorFromKey(key: string): TabDescriptor | null {
       return { kind: "file", path: rest };
     case "commit":
       return { kind: "commit", sha: rest };
+    case "subagent":
+      return { kind: "subagent", agentId: rest };
     default:
       return null;
   }
@@ -996,6 +1004,8 @@ function isDescriptor(value: unknown): value is TabDescriptor {
       );
     case "commit":
       return typeof d.sha === "string";
+    case "subagent":
+      return typeof d.agentId === "string" && (d.label === undefined || typeof d.label === "string");
     default:
       return false;
   }

@@ -59,6 +59,11 @@ export const taskKeys = {
   processes: (id: string | null) => ["tasks", id, "processes"] as const,
   /** use-worktrees.ts — the repository's worktrees (TASK-138.2). */
   worktrees: (id: string | null) => ["tasks", id, "worktrees"] as const,
+  /** use-subagents.ts — the task's subagents (TASK-173). */
+  subagents: (id: string | null) => ["tasks", id, "subagents"] as const,
+  /** use-subagents.ts — one subagent's transcript, read on by offset. */
+  subagentTranscript: (id: string | null, agentId: string) =>
+    ["tasks", id, "subagent-transcript", agentId] as const,
 };
 
 /** The git views. Keyed by task rather than by repository because that is what

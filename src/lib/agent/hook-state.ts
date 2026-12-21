@@ -100,6 +100,28 @@ export function hasBackgroundWork(payload: HookPayload): boolean {
   });
 }
 
+/** The ids of the background work a `Stop` lists as outstanding, or undefined
+ * for a payload that is not a `Stop` or carries no list (TASK-173).
+ *
+ * The subagent view reads these to tell a background subagent that is still
+ * going from one that has reported back. Entries without a string id are
+ * skipped; a finished, failed or killed one is not outstanding, by the same
+ * reading as `hasBackgroundWork`. */
+export function backgroundIdsOf(payload: HookPayload): Set<string> | undefined {
+  if (text(payload.hook_event_name) !== "Stop") return undefined;
+  const tasks = payload.background_tasks;
+  if (!Array.isArray(tasks)) return undefined;
+  const ids = new Set<string>();
+  for (const entry of tasks) {
+    if (!entry || typeof entry !== "object") continue;
+    const { id, status } = entry as { id?: unknown; status?: unknown };
+    if (typeof id !== "string" || !id) continue;
+    if (status === "completed" || status === "failed" || status === "killed") continue;
+    ids.add(id);
+  }
+  return ids;
+}
+
 /** The row change one payload implies, or undefined for anything that does not
  * move the task: an event we do not map, a SessionEnd that is not an ending,
  * a payload we cannot make sense of.

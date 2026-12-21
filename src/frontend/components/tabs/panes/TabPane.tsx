@@ -20,6 +20,7 @@ import { CommitPane } from "./CommitPane";
 import { DiffFilePane } from "./DiffFilePane";
 import { FilePane } from "./FilePane";
 import { HistoryPane } from "./HistoryPane";
+import { SubagentPane } from "./SubagentPane";
 import { ShellPane } from "./ShellPane";
 import { WorktreeFrame } from "./WorktreeFrame";
 
@@ -270,6 +271,15 @@ export function TabPane({
       return (
         <Frame ref={frame}>
           <CommitPane root={root} view={view} sha={descriptor.sha} onOpenCommit={openCommit} />
+        </Frame>
+      );
+
+    case "subagent":
+      // A subagent is the task's whatever worktree it runs in, so the pane
+      // reads the task's root, never a worktree's.
+      return (
+        <Frame ref={frame}>
+          <SubagentPane root={root} view={view} agentId={descriptor.agentId} />
         </Frame>
       );
 
