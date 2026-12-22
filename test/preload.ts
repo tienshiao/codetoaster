@@ -4,10 +4,10 @@
 // environment, which is the whole reason the rendering tests live under Vitest
 // instead (CLAUDE.md, "Testing"). Anything heavier here would be paid by every
 // suite, including the ones with no idea what an agent is.
-import { beforeEach } from "bun:test";
+import { afterAll, beforeEach } from "bun:test";
 import { useFakeAgentBin } from "./agent-bin";
 import { useTestShell } from "./shell";
-import { useTestUploadsDir } from "./uploads";
+import { removeTestUploadsDir, useTestUploadsDir } from "./uploads";
 
 // Once, for anything that reads the variables at module scope.
 useFakeAgentBin();
@@ -35,3 +35,6 @@ beforeEach(useTestShell);
 // directory no prompt in its database names, and a test's database names none
 // of the developer's. See `test/uploads.ts`.
 beforeEach(useTestUploadsDir);
+
+// In a preload this runs once, after the last file, not once per file.
+afterAll(removeTestUploadsDir);

@@ -2,7 +2,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-/** A throwaway staging root, made once per process and reused. */
+/** A throwaway staging root, reused until `removeTestUploadsDir` takes it. */
 let root: string | undefined;
 
 /**
@@ -26,4 +26,20 @@ let root: string | undefined;
 export function useTestUploadsDir(): void {
   root ??= fs.mkdtempSync(path.join(os.tmpdir(), "codetoaster-test-uploads-"));
   process.env.CODETOASTER_UPLOADS_DIR = root;
+}
+
+/**
+ * Delete the staging root, from an `afterAll` in each runner's entry point.
+ *
+ * Not `process.on("exit")`: `bun test` never fires it.
+ *
+ * Removes the directory made here rather than whatever the variable names by
+ * now, and leaves the variable set: unset means the real
+ * `~/.codetoaster/uploads`, which anything still running must not reach.
+ */
+export function removeTestUploadsDir(): void {
+  if (!root) return;
+  const dir = root;
+  root = undefined;
+  fs.rmSync(dir, { recursive: true, force: true });
 }

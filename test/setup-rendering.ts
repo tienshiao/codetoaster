@@ -1,10 +1,10 @@
 import { useFakeAgentBin } from "./agent-bin";
 import { useTestShell } from "./shell";
-import { useTestUploadsDir } from "./uploads";
+import { removeTestUploadsDir, useTestUploadsDir } from "./uploads";
 
 // Testing Library's matchers on Vitest's `expect`, and the unmount between
 // tests that keeps one test's rendered tree from being found by the next.
-import { afterEach, beforeEach, expect } from "vitest";
+import { afterAll, afterEach, beforeEach, expect } from "vitest";
 import { cleanup } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 
@@ -26,3 +26,6 @@ useTestUploadsDir();
 beforeEach(useFakeAgentBin);
 beforeEach(useTestShell);
 beforeEach(useTestUploadsDir);
+
+// Vitest runs this file afresh for each test file, so each has its own root.
+afterAll(removeTestUploadsDir);
