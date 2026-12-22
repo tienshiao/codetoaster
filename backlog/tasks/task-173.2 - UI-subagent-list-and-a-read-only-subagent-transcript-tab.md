@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-21T16:46:00Z'
-updated_date: '2026-12-21T22:02:00Z'
+updated_date: '2026-12-22T06:22:00Z'
 labels:
   - frontend
 dependencies:
@@ -29,7 +29,7 @@ The browser half of TASK-173: letting the user find a running subagent and watch
 - [x] #4 The tab renders the conversation read-only (prompt, assistant text, tool calls and results, collapsed where long) and appends new messages live, keeping the scroll position unless the user is at the bottom
 - [x] #5 A subagent tab whose agent has finished stays readable; one whose files have disappeared says so rather than going blank
 - [x] #6 Built from components/v2 with semantic tokens only
-- [ ] #7 Rendering tests cover live append and remount; verified in a real browser against a task running a background subagent
+- [x] #7 Rendering tests cover live append and remount; verified in a real browser against a task running a background subagent
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,6 +42,8 @@ The browser half of TASK-173: letting the user find a running subagent and watch
 
 <!-- SECTION:NOTES:BEGIN -->
 Verified in Chrome against the isolated server: the Subagents rail item appeared for the task with a running count of 1, the section listed three agents with status dots, clicking one opened a preview subagent tab with its description, type, model and status; appending to its transcript showed the new tool call live while pinned to the end, scrolling to 200px held that place through further appends and through switching to the Agent tab and back; an end_turn line flipped the header and row to finished and cleared the rail count; a real claude-code-guide transcript showed its prompt and collapsed WebFetch calls, one expanded with its input and paired result.
+
+AC 7 was left unchecked when this was marked Done: the browser check had used a fixture agent. Since checked, during TASK-174, against a real running background subagent, through a shell task pointed at its parent session's transcript.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

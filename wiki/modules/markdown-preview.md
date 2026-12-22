@@ -5,7 +5,7 @@ description: A file tab renders markdown with GFM, mermaid diagrams and a frontm
 tags: [markdown, preview, links, wiki, frontend]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-03T19:40:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:00:00Z }
 sources:
   - id: preview
     resource: ../../src/frontend/components/file/MarkdownPreview.tsx
@@ -124,6 +124,12 @@ The composer's Explorer browses a project, which has no route that opens tabs, s
 # At a commit
 
 In a commit's File Tree the same preview reads from that commit ([file viewer](/modules/file-viewer.md)). Links and images resolve against the commit's file list, an image loads the blob from the commit, and a followed link selects its target in the tree rather than opening a tab.
+
+# Text an agent wrote
+
+A [subagent transcript](/modules/subagent-transcripts.md) uses the same preview with `untrusted` set (TASK-174). Nothing remote loads: an external image is a link and a mermaid fence is its source. `index.html` turns DNS prefetching off, since browsers otherwise look up the host of every link on an http page. An image inside a link is its alt text, so the link keeps its own target. A link with nowhere to go (a repository path with no handler, a `#L12` line, a target the URL policy emptied) is plain text.
+
+It also sets `lineBreaks`, which keeps single line breaks. A remark plugin turns them into break nodes, in list items as well as paragraphs, and keeps a raw HTML block to the character, indentation included; `white-space: pre-line` would double a hard break and draw the newlines between blocks.[^preview]
 
 # Not yet
 

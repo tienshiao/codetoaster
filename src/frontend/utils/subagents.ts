@@ -75,19 +75,89 @@ const SUMMARY_FIELDS = ["command", "file_path", "path", "pattern", "url", "query
 /** One line saying what a tool call did, from its JSON input; empty when no
  * field says anything useful. */
 export function toolSummary(input: string): string {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(input);
-  } catch {
-    return "";
-  }
-  if (!parsed || typeof parsed !== "object") return "";
-  const fields = parsed as Record<string, unknown>;
+  const fields = parseInput(input);
+  if (!fields) return "";
   for (const field of SUMMARY_FIELDS) {
     const value = fields[field];
-    if (typeof value === "string" && value.trim()) return value.trim().split("\n")[0]!;
+    if (typeof value !== "string" || !value.trim()) continue;
+    const line = value.trim().split("\n")[0]!;
+    return field === "file_path" || field === "path" ? pathTail(line) : line;
   }
   return "";
+}
+
+/** A path's last few segments. A row cuts what does not fit off the end, and
+ * under a worktree's long prefix that is the file's name. */
+function pathTail(path: string): string {
+  const segments = path.split("/");
+  return segments.length > 5 ? `…/${segments.slice(-4).join("/")}` : path;
+}
+
+/** A call's input as its fields, or null for one that is not a JSON object —
+ * most often because the server cut it at its size cap. */
+function parseInput(input: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(input);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One field of a tool call's input, as text to read. `change` marks the two
+ * sides of an edit. */
+export interface ToolField {
+  name: string;
+  value: string;
+  change?: "removed" | "added";
+}
+
+/** A tool call's input field by field, strings with their real line breaks
+ * rather than JSON's escapes; null when it does not parse, for the caller to
+ * show as it is. */
+export function toolFields(input: string): ToolField[] | null {
+  const fields = parseInput(input);
+  if (!fields) return null;
+  const edit = typeof fields.old_string === "string" && typeof fields.new_string === "string";
+  return Object.entries(fields).map(([name, value]) => ({
+    name,
+    value: typeof value === "string" ? value : JSON.stringify(value, null, 2),
+    ...(edit && name === "old_string" ? { change: "removed" as const } : {}),
+    ...(edit && name === "new_string" ? { change: "added" as const } : {}),
+  }));
+}
+
+/** The report a subagent hands its caller, when this call is the one that
+ * delivers it. Many agents end this way rather than with a reply, so it is
+ * the answer the reader came for and not one more tool call. */
+export function reportOf(call: { name: string; input: string }): string | null {
+  if (call.name !== "SubagentHandback") return null;
+  const message = parseInput(call.input)?.message;
+  return typeof message === "string" && message.trim() ? message : null;
+}
+
+/** Tools whose result is a model's prose, so markdown. Everything else —
+ * command output, file contents — is shown to the character. */
+const PROSE_TOOLS = new Set(["Agent", "Task", "WebFetch"]);
+
+export function answersInProse(tool: string): boolean {
+  return PROSE_TOOLS.has(tool);
+}
+
+/** The most table cells a text may ask for and still be drawn as markdown. */
+const MAX_TABLE_CELLS = 20_000;
+
+/** Whether `text` is safe to draw as markdown. A table pads every row to its
+ * header's width, so a few kilobytes of a wide header over many short rows
+ * ask for millions of cells and hang the page. Counted high: every line of
+ * the text as a row of its widest table. */
+export function drawableAsMarkdown(text: string): boolean {
+  const lines = text.split("\n");
+  let columns = 0;
+  for (const line of lines) {
+    if (line.includes("-") && /^[\s>|:-]+$/.test(line)) columns = Math.max(columns, line.split("|").length);
+  }
+  return columns * lines.length <= MAX_TABLE_CELLS;
 }
 
 /** A transcript as the pane draws it: a tool call carries its result, and a

@@ -13,6 +13,7 @@ import {
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Element as HastElement, ElementContent, Root } from "hast";
+import type { Nodes as MdastNode, PhrasingContent, Root as MdastRoot } from "mdast";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { FrontmatterHeader } from "./FrontmatterHeader";
 import type { Frontmatter } from "@/types/frontmatter";
@@ -48,9 +49,15 @@ interface PreviewHandlers {
   /** The app URL a repository or fragment link should carry, or null for
    * none (TASK-126). Synchronous: it is read while the link is drawn. */
   hrefFor?: (href: string) => string | null;
+  /** The source is not the user's own file — see `MarkdownPreview`. */
+  untrusted?: boolean;
 }
 
 const PreviewContext = createContext<PreviewHandlers>({});
+
+/** Whether what is being drawn sits inside a link already, where an image
+ * standing in as a link would nest one anchor in another. */
+const InLinkContext = createContext(false);
 
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 const ID_PREFIX = "user-content-";
@@ -85,6 +92,51 @@ function rehypeHeadingIds() {
       }
     }
   };
+}
+
+/** `text` with each of its line breaks as a break node. */
+function brokenLines(text: string): PhrasingContent[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((value, i): PhrasingContent[] => [...(i > 0 ? [{ type: "break" } as const] : []), { type: "text", value }]);
+}
+
+const FLOW_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
+
+/**
+ * Keeps single line breaks, which markdown joins into one line. In the tree
+ * rather than by `white-space`, which would also draw the newlines the
+ * renderer puts between blocks and double a break that is already hard. Raw
+ * HTML is shown as text, so a block of it — the `<task>…</task>` of a prompt —
+ * is kept to the character, indentation too: it often holds YAML or code. Its
+ * text goes in as `hChildren` because the renderer trims a text node's lines.
+ */
+function remarkLineBreaks() {
+  const walk = (node: MdastNode) => {
+    if (!("children" in node)) return;
+    node.children = (node.children as MdastNode[]).flatMap((child): MdastNode[] => {
+      if (child.type === "html" && FLOW_PARENTS.has(node.type)) {
+        return [
+          {
+            type: "paragraph",
+            children: [],
+            position: child.position,
+            data: {
+              hName: "div",
+              hProperties: { className: ["my-2.5", "whitespace-pre-wrap"] },
+              hChildren: [{ type: "text", value: child.value }],
+            },
+          },
+        ];
+      }
+      if (child.type === "text" || child.type === "html") {
+        return child.value.includes("\n") ? brokenLines(child.value) : [child];
+      }
+      walk(child);
+      return [child];
+    }) as typeof node.children;
+  };
+  return (tree: MdastRoot) => walk(tree);
 }
 
 const BLOCKS = new Set([...HEADINGS, "p", "li", "pre", "blockquote", "table", "tr", "hr", "dl", "dt", "dd"]);
@@ -206,15 +258,24 @@ function scrollParentOf(el: HTMLElement): HTMLElement | null {
  * the element so hovering still shows where it points.
  */
 function MarkdownLink({ href, children, ...props }: ComponentProps<"a">) {
-  const { onOpenLink, hrefFor } = useContext(PreviewContext);
+  const { onOpenLink, hrefFor, untrusted } = useContext(PreviewContext);
   const kind = href ? hrefKind(href) : "fragment";
   if (kind === "external") {
-    return <a {...props} href={href} target="_blank" rel="noreferrer">{children}</a>;
+    return (
+      <a {...props} href={href} target="_blank" rel="noreferrer">
+        <InLinkContext.Provider value={true}>{children}</InLinkContext.Provider>
+      </a>
+    );
   }
   // The app's own URL for the target, when the caller can make one (TASK-126).
   // It is what the browser acts on without asking the page — open in a new
   // tab, copy the link — so with it in the `href`, those land on the file.
   const url = href ? (hrefFor?.(href) ?? null) : null;
+  // Nobody to open it: its text, rather than a link that does nothing. That
+  // goes for a line (`#L12`), and for a target react-markdown emptied because
+  // it reads as an unknown scheme (`foo.ts:12`).
+  const needsOpener = kind === "file" || !href || isLineFragment(decode(href.slice(1)));
+  if (untrusted && needsOpener && !url && !onOpenLink) return <span title={href || undefined}>{children}</span>;
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     // ⌘/Ctrl/Shift-click is the reader asking for a new tab or window: with a
     // real URL, the browser's answer is the right one.
@@ -243,7 +304,7 @@ function MarkdownLink({ href, children, ...props }: ComponentProps<"a">) {
       // browser tab; with one, it opens the file there.
       onAuxClick={url ? undefined : (e) => e.preventDefault()}
     >
-      {children}
+      <InLinkContext.Provider value={true}>{children}</InLinkContext.Provider>
     </a>
   );
 }
@@ -256,7 +317,8 @@ function MarkdownLink({ href, children, ...props }: ComponentProps<"a">) {
  * request bound to fail. External sources load as they are.
  */
 function MarkdownImage({ src, alt, ...props }: ComponentProps<"img">) {
-  const { resolveImage } = useContext(PreviewContext);
+  const { resolveImage, untrusted } = useContext(PreviewContext);
+  const inLink = useContext(InLinkContext);
   const local = typeof src === "string" && src !== "" && hrefKind(src) === "file" ? src : null;
   const [resolved, setResolved] = useState<{ src: string; url: string | null } | null>(null);
 
@@ -272,9 +334,23 @@ function MarkdownImage({ src, alt, ...props }: ComponentProps<"img">) {
     };
   }, [local, resolveImage]);
 
+  if (local === null && untrusted) {
+    // Its text alone inside a link, which keeps its own target, and for a
+    // source react-markdown emptied (`data:`), which leaves nowhere to go.
+    if (inLink || !src) return <span title={src || undefined}>{alt || src}</span>;
+    return <a href={src} target="_blank" rel="noreferrer">{alt || src}</a>;
+  }
   if (local === null) return <img {...props} src={src} alt={alt} />;
   const url = resolved?.src === local ? resolved.url : null;
   return <img {...props} src={url ?? undefined} alt={alt} />;
+}
+
+/** A code block, or the diagram a ```mermaid fence describes. An untrusted one
+ * stays source: a mermaid node can name a remote image. */
+function MarkdownPre({ mermaidSource, ...props }: ComponentProps<"pre"> & { mermaidSource: string | null }) {
+  const { untrusted } = useContext(PreviewContext);
+  if (mermaidSource !== null && !untrusted) return <MermaidDiagram source={mermaidSource} />;
+  return <pre {...props} />;
 }
 
 // Module-level constants, not inline literals: react-markdown renders <pre> with
@@ -283,12 +359,11 @@ function MarkdownImage({ src, alt, ...props }: ComponentProps<"img">) {
 // any text selection inside one — pressing ⌘ to copy re-renders FileContent
 // (useModifierHeld) and the selection vanished before the C arrived.
 const REMARK_PLUGINS = [remarkGfm];
+const REMARK_PLUGINS_LINE_BREAKS = [remarkGfm, remarkLineBreaks];
 const REHYPE_PLUGINS = [rehypeHeadingIds, rehypeSourceLines];
 const COMPONENTS: Components = {
   pre({ node, ...props }) {
-    const mermaidSource = extractMermaidSource(node);
-    if (mermaidSource !== null) return <MermaidDiagram source={mermaidSource} />;
-    return <pre {...props} />;
+    return <MarkdownPre {...props} mermaidSource={extractMermaidSource(node)} />;
   },
   a({ node: _node, ...props }) {
     return <MarkdownLink {...props} />;
@@ -309,6 +384,11 @@ const COMPONENTS: Components = {
  *
  * `jump` scrolls to a heading once per `seq` — how a link from another file
  * lands on its section.
+ *
+ * `untrusted` is for text an agent wrote (TASK-174). It may be repeating a page
+ * it fetched, and a remote image is a request that carries whatever its URL
+ * says, sent by merely showing it. So nothing remote loads: such an image is a
+ * link, and a diagram, which can hold one, is its source.
  */
 export function MarkdownPreview({
   source,
@@ -318,9 +398,18 @@ export function MarkdownPreview({
   hrefFor,
   jump,
   onJumped,
+  untrusted,
+  lineBreaks,
+  className,
 }: {
   source: string;
   frontmatter?: Frontmatter;
+  untrusted?: boolean;
+  /** Draw a single line break in the source as one, instead of joining. */
+  lineBreaks?: boolean;
+  /** Replaces the page's own width and padding, for a preview set inside
+   * something else. Not used with `frontmatter`. */
+  className?: string;
   onOpenLink?: (href: string) => void;
   resolveImage?: (src: string) => Promise<string | null>;
   hrefFor?: (href: string) => string | null;
@@ -368,12 +457,15 @@ export function MarkdownPreview({
     onJumpedRef.current?.(seq, target !== null);
   }, [seq, anchor]);
 
-  const handlers = useMemo(() => ({ onOpenLink, resolveImage, hrefFor }), [onOpenLink, resolveImage, hrefFor]);
+  const handlers = useMemo(
+    () => ({ onOpenLink, resolveImage, hrefFor, untrusted }),
+    [onOpenLink, resolveImage, hrefFor, untrusted],
+  );
 
   return (
     <PreviewContext.Provider value={handlers}>
       <div ref={ref}>
-        <MarkdownBody source={source} frontmatter={frontmatter} />
+        <MarkdownBody source={source} frontmatter={frontmatter} lineBreaks={lineBreaks} className={className} />
       </div>
     </PreviewContext.Provider>
   );
@@ -392,12 +484,20 @@ export function MarkdownPreview({
 const MarkdownBody = memo(function MarkdownBody({
   source,
   frontmatter,
+  lineBreaks,
+  className = "max-w-3xl px-6 py-4",
 }: {
   source: string;
   frontmatter?: Frontmatter;
+  lineBreaks?: boolean;
+  className?: string;
 }) {
   const body = (
-    <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={COMPONENTS}>
+    <ReactMarkdown
+      remarkPlugins={lineBreaks ? REMARK_PLUGINS_LINE_BREAKS : REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      components={COMPONENTS}
+    >
       {source}
     </ReactMarkdown>
   );
@@ -406,7 +506,7 @@ const MarkdownBody = memo(function MarkdownBody({
   // in it. `FrontmatterHeader` draws nothing for that, and taking the branch
   // below anyway would leave the body with the header's missing top padding.
   if (!frontmatter || frontmatter.entries.length === 0) {
-    return <div className="markdown-preview max-w-3xl px-6 py-4 text-sm">{body}</div>;
+    return <div className={`markdown-preview text-sm ${className}`}>{body}</div>;
   }
 
   // Padding moves onto the two children so the header's closing rule is the

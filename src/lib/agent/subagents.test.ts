@@ -7,12 +7,14 @@ import {
   entriesOfLine,
   findSubagentTranscript,
   listSubagents,
+  MAX_TEXT,
   parseMeta,
   readTranscriptFrom,
   subagentStatus,
   subagentsDirFor,
   type ParentState,
 } from "./subagents";
+import type { SubagentEntry } from "../../types/subagents";
 import { cleanupSessions, jsonl, line, makeSession, metaFor, writeAgent } from "../../../test/subagent-fixtures";
 
 afterEach(cleanupSessions);
@@ -328,4 +330,20 @@ describe("readTranscriptFrom", () => {
     const page = await readTranscriptFrom(transcript, 10_000);
     expect(page).toMatchObject({ reset: true, entries: [{ text: "new" }] });
   });
+});
+
+test("input over the cap is shortened inside its strings, so it still parses", () => {
+  const entry = (input: unknown) =>
+    entriesOfLine({
+      type: "assistant",
+      uuid: "u",
+      message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Write", input }] },
+    })[0] as Extract<SubagentEntry, { kind: "tool_use" }>;
+  const long = entry({ file_path: "a.ts", content: "x\n".repeat(MAX_TEXT) });
+  expect(long.truncated).toBe(true);
+  expect(JSON.parse(long.input)).toEqual({ file_path: "a.ts", content: "x\n".repeat(MAX_TEXT / 2) });
+  // Many strings, none long: nothing to shorten, so the text is cut.
+  const many = entry({ items: Array.from({ length: 20_000 }, () => "item") });
+  expect(many).toMatchObject({ truncated: true });
+  expect(many.input).toHaveLength(MAX_TEXT);
 });

@@ -351,6 +351,24 @@ function clip(text: string): { text: string; truncated?: boolean } {
   return text.length > MAX_TEXT ? { text: text.slice(0, MAX_TEXT), truncated: true } : { text };
 }
 
+/**
+ * A tool call's input as JSON, within bounds. Over the cap, its long strings
+ * are cut rather than the JSON, which would no longer parse: a `Write` of a
+ * large file, or a long report handed back, still reads as its fields
+ * (TASK-174). Input large in some other way is cut as text.
+ */
+function clipInput(input: unknown): { text: string; truncated?: boolean } {
+  const whole = JSON.stringify(input ?? {}, null, 2);
+  if (whole.length <= MAX_TEXT) return { text: whole };
+  const shorter = JSON.stringify(
+    input,
+    (_key, value: unknown) => (typeof value === "string" ? value.slice(0, MAX_TEXT) : value),
+    2,
+  );
+  if (shorter.length > 3 * MAX_TEXT) return clip(whole);
+  return { text: shorter, truncated: shorter.length < whole.length || undefined };
+}
+
 function timestampOf(line: Record<string, unknown>): number | null {
   if (typeof line.timestamp !== "string") return null;
   const at = Date.parse(line.timestamp);
@@ -399,14 +417,8 @@ export function entriesOfLine(line: Record<string, unknown>): SubagentEntry[] {
     } else if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim()) {
       entries.push({ kind: "thinking", key, at, ...clip(b.thinking) });
     } else if (b.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") {
-      let input: string;
-      try {
-        input = JSON.stringify(b.input ?? {}, null, 2);
-      } catch {
-        input = "";
-      }
-      const clipped = clip(input);
-      entries.push({ kind: "tool_use", key, at, id: b.id, name: b.name, input: clipped.text, truncated: clipped.truncated });
+      const { text: input, truncated } = clipInput(b.input);
+      entries.push({ kind: "tool_use", key, at, id: b.id, name: b.name, input, truncated });
     } else if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
       entries.push({
         kind: "tool_result",

@@ -141,6 +141,102 @@ describe("SubagentPane", () => {
     expect(screen.getByText(/Its result is not shown here/)).toBeTruthy();
   });
 
+  const call = (name: string, input: unknown, key = "u"): SubagentEntry => ({
+    kind: "tool_use",
+    key,
+    at,
+    id: `toolu_${key}`,
+    name,
+    input: typeof input === "string" ? input : JSON.stringify(input),
+  });
+
+  test("replies are markdown, and nothing in them loads from elsewhere", async () => {
+    lines.push(
+      text("t", "Found **it**, see [the file](src/a.ts).\n\n![pixel](https://evil.test/p.png?q=secret)\n\n```mermaid\ngraph TD\n```"),
+    );
+    const { container } = mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    expect((await screen.findByText("it")).tagName).toBe("STRONG");
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("pixel").getAttribute("href")).toBe("https://evil.test/p.png?q=secret");
+    expect(screen.getByText("the file").tagName).toBe("SPAN");
+    expect(screen.getByText("graph TD").tagName).toBe("CODE");
+  });
+
+  test("single line breaks are kept wherever they fall, and a hard one is not doubled", async () => {
+    lines.push(text("t", "- one\n  two\n\n<task>\nfirst:\n  second\n</task>\n\nhard  \nbreak"));
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    const pane = await screen.findByTestId("subagent-transcript");
+    await waitFor(() => expect(pane.querySelector("li")).toBeTruthy());
+    expect(pane.querySelector("li")!.innerHTML).toMatch(/^one<br>\s*two$/);
+    const hard = pane.querySelector('[data-entry="text"] p');
+    const task = pane.querySelector('[data-entry="text"] .whitespace-pre-wrap');
+    expect(task!.textContent).toBe("<task>\nfirst:\n  second\n</task>");
+    expect(hard!.innerHTML).toMatch(/^hard<br>\s*break$/);
+    expect(pane.querySelector('[class*="whitespace-pre-line"]')).toBeNull();
+  });
+
+  test("text markdown cannot draw is shown as it is, and the rest still draws", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const nested = `${">".repeat(19_000)}deep`;
+    lines.push(text("n", nested), text("t", "Still **here**"));
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    expect((await screen.findByText("here")).tagName).toBe("STRONG");
+    expect(screen.getByText(nested).tagName).toBe("PRE");
+    quiet.mockRestore();
+  });
+
+  test("no link is empty, dead or inside another", async () => {
+    lines.push(
+      text("t", "[![badge](https://x.test/b.svg)](https://x.test/ci) ![inline](data:image/png;base64,AA) [a.ts:12](a.ts:12) [line](#L12)"),
+    );
+    const { container } = mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    expect((await screen.findByText("badge")).closest("a")!.getAttribute("href")).toBe("https://x.test/ci");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    for (const label of ["inline", "a.ts:12", "line"]) expect(screen.getByText(label).tagName).toBe("SPAN");
+  });
+
+  test("the report handed back is shown open, as markdown", async () => {
+    lines.push(call("SubagentHandback", { message: "## Verdict\n\nShip it." }));
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    expect((await screen.findByText("Verdict")).tagName).toBe("H2");
+    expect(screen.getByText("Report")).toBeTruthy();
+    expect(screen.queryByText("SubagentHandback")).toBeNull();
+  });
+
+  test("an opened edit shows its two sides, and unparsable input shows as it is", async () => {
+    lines.push(
+      call("Edit", { file_path: "a.ts", old_string: "before()", new_string: "after()" }, "e"),
+      call("Write", '{"content":"half', "w"),
+    );
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    fireEvent.click((await screen.findByText("Edit")).closest("button")!);
+    expect(screen.getByText("before()").closest(".bg-diff-del")).toBeTruthy();
+    expect(screen.getByText("after()").closest(".bg-diff-add")).toBeTruthy();
+    fireEvent.click(screen.getByText("Write").closest("button")!);
+    expect(screen.getByText('{"content":"half')).toBeTruthy();
+  });
+
+  test("a fetched answer is markdown while command output stays verbatim", async () => {
+    const result = (key: string): SubagentEntry => ({
+      kind: "tool_result", key: `r${key}`, at, toolUseId: `toolu_${key}`, text: `**${key}**`, isError: false,
+    });
+    lines.push(call("WebFetch", { url: "https://x.test" }, "f"), result("f"), call("Bash", { command: "ls" }, "b"), result("b"));
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    fireEvent.click((await screen.findByText("WebFetch")).closest("button")!);
+    fireEvent.click(screen.getByText("Bash").closest("button")!);
+    expect(screen.getByText("f").tagName).toBe("STRONG");
+    expect(screen.getByText("**b**")).toBeTruthy();
+  });
+
+  test("a long prompt is cut short until opened", async () => {
+    lines = [{ kind: "prompt", key: "p", at, text: Array.from({ length: 30 }, (_, i) => `- item ${i}`).join("\n") }];
+    mount(<SubagentPane root={root} view={view} agentId="a1" />);
+    const button = await screen.findByText("Show the whole prompt");
+    expect(screen.getByText("item 0").closest(".overflow-hidden")).toBeTruthy();
+    fireEvent.click(button);
+    expect(screen.getByText("item 0").closest(".overflow-hidden")).toBeNull();
+  });
+
   describe("scroll", () => {
     let scrollHeight: PropertyDescriptor | undefined;
     beforeEach(() => {

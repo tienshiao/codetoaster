@@ -1,17 +1,23 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { Brain, ChevronDown, ChevronRight, MessageSquareText } from "lucide-react";
 import { Badge, Notice, StatusDot } from "@/frontend/components/v2";
 import { ExplorerError, ExplorerLoading } from "@/frontend/components/explorer-notes";
+import { MarkdownPreview } from "@/frontend/components/file/MarkdownPreview";
 import { SubagentGoneError, useSubagents, useSubagentTranscript } from "@/frontend/hooks/use-subagents";
 import { useViewState } from "@/frontend/hooks/use-view-state";
 import { cn } from "@/frontend/lib/utils";
 import type { RepoRoot } from "@/frontend/repo-root";
 import { getViewState, setViewField, type ViewRef } from "@/frontend/view-state-store";
 import {
+  answersInProse,
+  drawableAsMarkdown,
+  reportOf,
   STATUS_DOT,
   subagentLabel,
+  toolFields,
   toolSummary,
   transcriptRows,
+  type ToolField,
   type TranscriptRow,
 } from "@/frontend/utils/subagents";
 import type { SubagentEntry, SubagentInfo } from "@/types/subagents";
@@ -24,7 +30,8 @@ import type { SubagentEntry, SubagentInfo } from "@/types/subagents";
  * and writes only to its transcript — so this draws what the transcript says:
  * the prompt it was given, what it said, and each tool call with its result.
  * Tool calls and thinking start collapsed to one line each, since following an
- * agent is reading what it did, not every byte it read.
+ * agent is reading what it did, not every byte it read. Its own words are
+ * markdown and drawn as such (TASK-174), the final report included.
  *
  * It follows the end while the user is at the bottom, and holds the user's
  * place while they are not: new entries land below without moving what is
@@ -42,8 +49,9 @@ interface SubagentPaneProps {
  * rounding or a row's last margin does not stop the follow. */
 const AT_END_SLACK = 24;
 
-/** Past this many lines a prompt or a reply is cut until opened. */
+/** Past either of these a prompt is cut short until opened. */
 const COLLAPSE_LINES = 16;
+const COLLAPSE_CHARS = 1600;
 
 export function SubagentPane({ root, view, agentId }: SubagentPaneProps) {
   const transcript = useSubagentTranscript(root, agentId);
@@ -136,17 +144,23 @@ function Header({ agent, agentId }: { agent: SubagentInfo | undefined; agentId: 
 }
 
 function Row({ row, open, onToggle }: { row: TranscriptRow; open: boolean; onToggle: (key: string) => void }) {
-  if (row.kind === "tool") return <ToolRow row={row} open={open} onToggle={onToggle} />;
+  if (row.kind === "tool") {
+    const report = reportOf(row.call);
+    if (report !== null) return <Report row={row} text={report} />;
+    return <ToolRow row={row} open={open} onToggle={onToggle} />;
+  }
   const { entry } = row;
   switch (entry.kind) {
     case "prompt":
       return (
-        <Prose entry={entry} open={open} onToggle={onToggle} className="rounded-md border border-border bg-chrome px-3 py-2">
-          <span className="mb-1 block text-micro font-medium uppercase tracking-ui text-subtle-foreground">Prompt</span>
-        </Prose>
+        <Prompt entry={entry} open={open} onToggle={onToggle} />
       );
     case "text":
-      return <Prose entry={entry} open={open} onToggle={onToggle} className="px-1 py-1" />;
+      return (
+        <div className="px-1 py-1" data-entry="text">
+          <Markdown text={entry.text} truncated={entry.truncated} />
+        </div>
+      );
     case "thinking":
       return (
         <Disclosure
@@ -156,7 +170,7 @@ function Row({ row, open, onToggle }: { row: TranscriptRow; open: boolean; onTog
           icon={<Brain className="size-3.5" />}
           summary={<span className="italic text-subtle-foreground">Thinking</span>}
         >
-          <Pre text={entry.text} truncated={entry.truncated} className="text-muted-foreground" />
+          <Markdown text={entry.text} truncated={entry.truncated} />
         </Disclosure>
       );
     case "tool_result":
@@ -175,40 +189,88 @@ function Row({ row, open, onToggle }: { row: TranscriptRow; open: boolean; onTog
   }
 }
 
-/** Prose: the prompt and the agent's replies. Long ones are cut to their
- * first lines until opened, so one long prompt does not push the work off the
- * screen. */
-function Prose({
+/** Draws `fallback` when its children throw. Thousands of nested quotes
+ * overflow the markdown parser's stack, and without this one such entry would
+ * replace the whole route with an error, every time the tab is opened. */
+class OnError extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+/** Text an agent wrote or was given. Models break lines where they mean a
+ * break, which markdown alone would join. What markdown cannot draw is shown
+ * as it is. */
+function Markdown({ text, truncated }: { text: string; truncated?: boolean }) {
+  const drawable = useMemo(() => drawableAsMarkdown(text), [text]);
+  const plain = <Pre text={text} truncated={truncated} />;
+  if (!drawable) return plain;
+  return (
+    <OnError fallback={plain}>
+      <MarkdownPreview
+        source={text}
+        untrusted
+        lineBreaks
+        className="break-words [&>:first-child]:mt-0! [&>:last-child]:mb-0!"
+      />
+      {truncated ? <Cut /> : null}
+    </OnError>
+  );
+}
+
+/** The prompt. A long one is cut short until opened, so it does not push the
+ * work off the screen — by height, since cutting the source could split a code
+ * block or a table. */
+function Prompt({
   entry,
   open,
   onToggle,
-  className,
-  children,
 }: {
-  entry: Extract<SubagentEntry, { text: string }>;
+  entry: Extract<SubagentEntry, { kind: "prompt" }>;
   open: boolean;
   onToggle: (key: string) => void;
-  className?: string;
-  children?: ReactNode;
 }) {
-  const lines = entry.text.split("\n");
-  const long = lines.length > COLLAPSE_LINES;
-  const shown = long && !open ? lines.slice(0, COLLAPSE_LINES).join("\n") : entry.text;
+  const long = entry.text.length > COLLAPSE_CHARS || entry.text.split("\n").length > COLLAPSE_LINES;
   return (
-    <div className={cn("text-sm text-foreground", className)} data-entry={entry.kind}>
-      {children}
-      <div className="whitespace-pre-wrap break-words">{shown}</div>
+    <div className="rounded-md border border-border bg-chrome px-3 py-2" data-entry="prompt">
+      <BoxLabel>Prompt</BoxLabel>
+      <div className={cn(long && !open && "max-h-72 overflow-hidden mask-b-from-70%")}>
+        <Markdown text={entry.text} truncated={entry.truncated} />
+      </div>
       {long ? (
         <button
           type="button"
+          aria-expanded={open}
           onClick={() => onToggle(entry.key)}
           className="mt-1 text-xs text-muted-foreground hover:text-foreground"
         >
-          {open ? "Show less" : `Show all ${lines.length} lines`}
+          {open ? "Show less" : "Show the whole prompt"}
         </button>
       ) : null}
-      {entry.truncated ? <Cut /> : null}
     </div>
+  );
+}
+
+/** The report handed back to the caller, open: it is what the run was for. */
+function Report({ row, text }: { row: Extract<TranscriptRow, { kind: "tool" }>; text: string }) {
+  return (
+    <div className="rounded-md border border-border bg-chrome px-3 py-2" data-entry="report">
+      <BoxLabel>Report</BoxLabel>
+      <Markdown text={text} truncated={row.call.truncated} />
+      {row.result?.isError ? (
+        <Pre text={row.result.text} className="mt-2 border-t border-border pt-1 text-state-error" />
+      ) : null}
+    </div>
+  );
+}
+
+function BoxLabel({ children }: { children: ReactNode }) {
+  return (
+    <span className="mb-1 block text-micro font-medium uppercase tracking-ui text-subtle-foreground">{children}</span>
   );
 }
 
@@ -223,6 +285,7 @@ function ToolRow({
 }) {
   const { call, result } = row;
   const summary = toolSummary(call.input);
+  const fields = open ? toolFields(call.input) : null;
   return (
     <Disclosure
       entryKey={call.key}
@@ -252,13 +315,21 @@ function ToolRow({
         </>
       }
     >
-      <Pre text={call.input} truncated={call.truncated} className="text-muted-foreground" />
+      {fields ? (
+        <Fields fields={fields} truncated={call.truncated} />
+      ) : (
+        <Pre text={call.input} truncated={call.truncated} className="text-muted-foreground" />
+      )}
       {row.resultUnread ? (
         <p className="mt-1 border-t border-border pt-1 text-micro text-subtle-foreground">
           Its result is not shown here. The agent has moved on, so it had one; it may have been too large to read.
         </p>
       ) : null}
-      {result ? (
+      {result && !result.isError && result.text && answersInProse(call.name) ? (
+        <div className="mt-1.5 max-h-[480px] overflow-auto border-t border-border pt-1.5">
+          <Markdown text={result.text} truncated={result.truncated} />
+        </div>
+      ) : result ? (
         <Pre
           text={result.text || "(no output)"}
           truncated={result.truncated}
@@ -266,6 +337,30 @@ function ToolRow({
         />
       ) : null}
     </Disclosure>
+  );
+}
+
+/** A call's input: each field under its name, or alone when there is only the
+ * one. An edit's two sides read as removed and added lines. */
+function Fields({ fields, truncated }: { fields: ToolField[]; truncated?: boolean }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {fields.map((field) => (
+        <div key={field.name}>
+          {fields.length > 1 ? <span className="block text-micro text-subtle-foreground">{field.name}</span> : null}
+          <Pre
+            text={field.value}
+            className={cn(
+              "text-muted-foreground",
+              field.change && "rounded-sm px-1.5 py-0.5 text-foreground",
+              field.change === "removed" && "bg-diff-del",
+              field.change === "added" && "bg-diff-add",
+            )}
+          />
+        </div>
+      ))}
+      {truncated ? <Cut /> : null}
+    </div>
   );
 }
 

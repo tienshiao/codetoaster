@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { runningCount, subagentLabel, subagentTree, toolSummary, transcriptRows } from "./subagents";
+import { drawableAsMarkdown, reportOf, toolFields, runningCount, subagentLabel, subagentTree, toolSummary, transcriptRows } from "./subagents";
 import type { SubagentEntry, SubagentInfo } from "@/types/subagents";
 
 function agent(id: string, overrides: Partial<SubagentInfo> = {}): SubagentInfo {
@@ -111,4 +111,42 @@ describe("transcriptRows and unread results", () => {
       ["t2", false, false],
     ]);
   });
+});
+
+describe("drawableAsMarkdown", () => {
+  test("refuses only a table that would pad out to a huge one", () => {
+    expect(drawableAsMarkdown("# Hi\n\n---\n" + "line\n".repeat(9000))).toBe(true);
+    expect(drawableAsMarkdown("|a|b|c|\n|-|-|-|\n" + "|1|2|3|\n".repeat(1000))).toBe(true);
+    expect(drawableAsMarkdown("|a".repeat(2000) + "\n" + "|-".repeat(2000) + "\n" + "|b\n".repeat(1500))).toBe(false);
+  });
+});
+
+describe("tool input", () => {
+  test("reads as fields, with real line breaks and an edit's sides marked", () => {
+    const input = JSON.stringify({ file_path: "a.ts", old_string: "a\nb", new_string: "c", replace_all: false });
+    expect(toolFields(input)).toEqual([
+      { name: "file_path", value: "a.ts" },
+      { name: "old_string", value: "a\nb", change: "removed" },
+      { name: "new_string", value: "c", change: "added" },
+      { name: "replace_all", value: "false" },
+    ]);
+  });
+
+  test("is null when it is cut short or not an object", () => {
+    expect(toolFields('{"content":"half')).toBeNull();
+    expect(toolFields("[1]")).toBeNull();
+  });
+
+  test("a hand-back's message is the report, and nothing else is", () => {
+    const input = JSON.stringify({ message: "## Done" });
+    expect(reportOf({ name: "SubagentHandback", input })).toBe("## Done");
+    expect(reportOf({ name: "SendMessage", input })).toBeNull();
+    expect(reportOf({ name: "SubagentHandback", input: '{"message":"cut' })).toBeNull();
+  });
+});
+
+test("a long path is summarised by its end, where the file's name is", () => {
+  const of = (file_path: string) => toolSummary(JSON.stringify({ file_path }));
+  expect(of("/Users/me/repo/.claude/worktrees/x/src/lib/agent/subagents.ts")).toBe("…/src/lib/agent/subagents.ts");
+  expect(of("src/lib/db.ts")).toBe("src/lib/db.ts");
 });

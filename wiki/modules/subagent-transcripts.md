@@ -5,7 +5,7 @@ description: A task's Claude Code subagents are listed and followed live from th
 tags: [module, agent, subagents, transcripts, watcher, hooks]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-5, at: 2026-12-21T16:58:42Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:00:00Z }
 sources:
   - id: subagents
     resource: ../../src/lib/agent/subagents.ts
@@ -84,7 +84,11 @@ These are in the browser half (TASK-173.2).
 
 **Opening a tab.** A click previews a `subagent` tab, and a double-click pins it. The tab key is `subagent:<id>`. The description rides on the descriptor as `label` and is not part of the key, so a tab reopened from `?tab=` shows a short id until the section opens it again.
 
-**The pane.** `SubagentPane` draws the transcript read-only. The prompt sits in a box. Replies are plain text, and those longer than 16 lines are cut until opened. Thinking, and each tool call together with its result, start as one collapsed line. A tool call's line summarises it from its input: the command, file, pattern, URL and so on.[^pane]
+**The pane.** `SubagentPane` draws the transcript read-only. The prompt sits in a box, cut short by height when it is long, until opened. Replies are shown whole. Thinking, and each tool call together with its result, start as one collapsed line. A tool call's line summarises it from its input: the command, file, pattern, URL and so on. Opened, it lists the input field by field with real line breaks, an edit's two sides tinted as removed and added; input over the size cap has its long strings shortened, so it still parses.[^pane]
+
+**Markdown (TASK-174).** The prompt, replies, thinking, and the results of tools that answer in prose (`Agent`, `Task`, `WebFetch`) render through the file view's [Markdown preview](/modules/markdown-preview.md), with single line breaks kept. Other results stay verbatim. Many agents deliver their answer through a `SubagentHandback` call rather than a reply, so `reportOf` lifts its `message` out and the pane shows it open, as the report.
+
+The preview runs in its `untrusted` mode. A subagent may repeat a page it fetched, and a remote image is a request carrying whatever its URL says, sent by merely showing it. So a remote image becomes a link, a mermaid fence stays source (a node can name an image), and a repository link is its text, since the pane does not open files. Text markdown cannot draw is shown as it is: an error boundary catches nesting deep enough to overflow the parser, and `drawableAsMarkdown` refuses a table that would pad out to a huge one.
 
 **Reading on.** The transcript query, `useSubagentTranscript`, keeps every entry read so far plus the byte offset. Each refetch reads on from that offset, so an invalidation appends. A `reset` answer replaces what is held, and a 404 becomes a notice over what was already read.
 
