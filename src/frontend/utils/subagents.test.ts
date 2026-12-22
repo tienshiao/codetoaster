@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { drawableAsMarkdown, reportOf, toolFields, runningCount, subagentLabel, subagentTree, toolSummary, transcriptRows } from "./subagents";
+import { drawableAsMarkdown, reportOf, toolFields, runningCount, subagentGroups, subagentLabel, subagentTree, toolSummary, transcriptRows } from "./subagents";
 import type { SubagentEntry, SubagentInfo } from "@/types/subagents";
 
 function agent(id: string, overrides: Partial<SubagentInfo> = {}): SubagentInfo {
@@ -149,4 +149,39 @@ test("a long path is summarised by its end, where the file's name is", () => {
   const of = (file_path: string) => toolSummary(JSON.stringify({ file_path }));
   expect(of("/Users/me/repo/.claude/worktrees/x/src/lib/agent/subagents.ts")).toBe("…/src/lib/agent/subagents.ts");
   expect(of("src/lib/db.ts")).toBe("src/lib/db.ts");
+});
+
+describe("subagentGroups", () => {
+  const ids = (groups: { agent: SubagentInfo }[]) => groups.map((group) => group.agent.id);
+
+  test("puts groups with anything running first, by start, and the rest by last write", () => {
+    const { running, finished } = subagentGroups([
+      agent("old", { status: "finished", startedAt: 1, updatedAt: 2 }),
+      agent("late", { status: "finished", startedAt: 2, updatedAt: 3 }),
+      agent("late-child", { parentAgentId: "late", status: "finished", startedAt: 3, updatedAt: 9 }),
+      agent("stopped", { status: "stopped", startedAt: 4, updatedAt: 5 }),
+      agent("parent", { status: "finished", startedAt: 5, updatedAt: 6 }),
+      agent("child", { parentAgentId: "parent", startedAt: 6, updatedAt: 6 }),
+      agent("new", { startedAt: 7, updatedAt: 7 }),
+    ]);
+    expect(ids(running)).toEqual(["new", "parent"]);
+    expect(running.map((group) => group.nestedRunning)).toEqual([false, true]);
+    expect(ids(finished)).toEqual(["late", "stopped", "old"]);
+    expect(finished[0]!.nested.map((row) => [row.agent.id, row.depth])).toEqual([["late-child", 1]]);
+  });
+
+  test("filters by every word, on nested agents too, keeping the group whole", () => {
+    const agents = [
+      agent("a", { description: "TASK-150 compressed bundles", status: "finished" }),
+      agent("b", { parentAgentId: "a", name: "code-review", status: "finished" }),
+      agent("c", { description: "TASK-151 meter", worktreePath: "/repo/wt/meters", status: "finished" }),
+    ];
+    expect(ids(subagentGroups(agents, "task-150 bundles").finished)).toEqual(["a"]);
+    const nested = subagentGroups(agents, "code-review").finished;
+    expect(ids(nested)).toEqual(["a"]);
+    expect(nested[0]!.nested).toHaveLength(1);
+    expect(ids(subagentGroups(agents, "METERS").finished)).toEqual(["c"]);
+    // The path above a worktree's own name says nothing about the agent.
+    expect(ids(subagentGroups(agents, "repo").finished)).toEqual([]);
+  });
 });

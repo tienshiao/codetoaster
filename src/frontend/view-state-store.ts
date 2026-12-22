@@ -174,6 +174,13 @@ export interface ExplorerViewState {
    * own. Held in the *base* root's slot — a worktree root's own `explorer`
    * slot keeps its trees' state, not a choice of worktree. */
   worktree: string | null;
+  /** The Subagents section's filter text (TASK-175). */
+  subagentsFilter: string;
+  /** The groups the user folded (false) or opened (true), by top-level agent.
+   * One not here follows its agents: open while a nested one runs. */
+  subagentsOpen: Map<string, boolean>;
+  /** Whether finished groups past the latest few are shown. */
+  subagentsAll: boolean;
 }
 
 /** `prefs`: task-wide toggles that are a preference rather than a view's own
@@ -258,6 +265,9 @@ const DEFAULTS: { [K in ViewSlotKind]: () => ViewStateShapes[K] } = {
     backlogOpenSort: null,
     backlogClosedSort: null,
     worktree: null,
+    subagentsFilter: "",
+    subagentsOpen: new Map(),
+    subagentsAll: false,
   }),
   prefs: () => ({ treeLineWrap: false, treePreview: true }),
   subagent: () => ({ scrollTop: null, expanded: new Set() }),
@@ -312,6 +322,9 @@ const PERSISTED: { [K in ViewSlotKind]: ReadonlyArray<keyof ViewStateShapes[K] &
     "backlogOpenSort",
     "backlogClosedSort",
     "worktree",
+    "subagentsFilter",
+    "subagentsOpen",
+    "subagentsAll",
   ],
   prefs: ["treeLineWrap", "treePreview"],
   subagent: ["scrollTop", "expanded"],

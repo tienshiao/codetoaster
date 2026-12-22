@@ -158,15 +158,42 @@ export function parseMeta(raw: unknown): SubagentMeta {
     depth: typeof meta.spawnDepth === "number" && Number.isFinite(meta.spawnDepth) ? meta.spawnDepth : null,
     model: str(meta.model),
     background: shape === "background" ? true : shape === "foreground" ? false : null,
-    worktreePath: str(meta.inheritedWorktreePath),
+    // Its own when it was launched into one; else the one its launcher runs in.
+    worktreePath: str(meta.worktreePath) ?? str(meta.inheritedWorktreePath),
     finished: meta.finished === true,
   };
 }
 
+/** How many files' readings are kept. Each is a few fields, and past this the
+ * oldest goes: a conversation nobody is looking at any more. */
+const MAX_READINGS = 5000;
+
+/**
+ * What a file said, kept until its size or mtime moves. The list is read again
+ * whenever any agent writes, and in a long conversation nearly all of them
+ * finished long ago (TASK-175). A read that throws is not kept.
+ */
+class Readings<T> {
+  private kept = new Map<string, { size: number; mtimeMs: number; value: T }>();
+
+  async of(file: string, stat: fs.Stats, read: () => Promise<T>): Promise<T> {
+    const held = this.kept.get(file);
+    if (held && held.size === stat.size && held.mtimeMs === stat.mtimeMs) return held.value;
+    const value = await read();
+    this.kept.delete(file);
+    this.kept.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, value });
+    if (this.kept.size > MAX_READINGS) this.kept.delete(this.kept.keys().next().value!);
+    return value;
+  }
+}
+
+const metas = new Readings<SubagentMeta>();
+const endings = new Readings<boolean>();
+
 async function readMeta(file: string | undefined): Promise<SubagentMeta> {
   if (!file) return parseMeta(undefined);
   try {
-    return parseMeta(JSON.parse(await Bun.file(file).text()));
+    return await metas.of(file, fs.statSync(file), async () => parseMeta(JSON.parse(await Bun.file(file).text())));
   } catch {
     return parseMeta(undefined);
   }
@@ -196,15 +223,17 @@ export function endsTurn(lines: ReadonlyArray<Record<string, unknown>>): boolean
   return false;
 }
 
-async function tailEndsTurn(file: string, size: number): Promise<boolean> {
+async function tailEndsTurn(file: string, stat: fs.Stats): Promise<boolean> {
   try {
-    const start = Math.max(0, size - TAIL_BYTES);
-    const text = await Bun.file(file).slice(start, size).text();
-    // A tail that starts mid-file starts mid-line; that first fragment is
-    // dropped rather than parsed.
-    const raw = text.split("\n");
-    if (start > 0) raw.shift();
-    return endsTurn(parseLines(raw));
+    return await endings.of(file, stat, async () => {
+      const start = Math.max(0, stat.size - TAIL_BYTES);
+      const text = await Bun.file(file).slice(start, stat.size).text();
+      // A tail that starts mid-file starts mid-line; that first fragment is
+      // dropped rather than parsed.
+      const raw = text.split("\n");
+      if (start > 0) raw.shift();
+      return endsTurn(parseLines(raw));
+    });
   } catch {
     return false;
   }
@@ -317,7 +346,7 @@ export async function listSubagents(dir: string | null, parent: ParentState): Pr
         // Gone since the listing.
       }
       if (!stat) return null;
-      const endedTurn = file.transcript ? await tailEndsTurn(file.transcript, stat.size) : false;
+      const endedTurn = file.transcript ? await tailEndsTurn(file.transcript, stat) : false;
       return { file, meta, stat, endedTurn };
     }),
   );

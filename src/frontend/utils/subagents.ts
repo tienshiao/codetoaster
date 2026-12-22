@@ -48,6 +48,61 @@ export function subagentTree(agents: readonly SubagentInfo[]): SubagentRow[] {
   return rows;
 }
 
+/** A top-level agent with everything it started, at whatever depth. */
+export interface SubagentGroup {
+  agent: SubagentInfo;
+  /** Depth first, each with its own depth, which starts at 1 here. */
+  nested: SubagentRow[];
+  /** Whether a nested agent is running, which is what opens the group. */
+  nestedRunning: boolean;
+}
+
+export interface SubagentGroups {
+  /** Groups with anything running, the most recently started first. By start,
+   * which does not move: ordered by activity they would trade places with
+   * every line written. */
+  running: SubagentGroup[];
+  /** The rest, the one that last wrote first. */
+  finished: SubagentGroup[];
+}
+
+/**
+ * The list as the section draws it (TASK-175). `filter` keeps the groups where
+ * one agent has every word of it, in any of the fields a row is known by; a
+ * group is kept whole, so a nested match shows what it was started for.
+ */
+export function subagentGroups(agents: readonly SubagentInfo[], filter = ""): SubagentGroups {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (agent: SubagentInfo) => {
+    // The worktree by its name: the path before it is the same for all of them.
+    const worktree = agent.worktreePath?.split("/").pop();
+    const text = [agent.description, agent.name, agent.agentType, agent.workflowId, worktree, agent.id]
+      .filter(Boolean)
+      .join("\n")
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+
+  const groups: SubagentGroup[] = [];
+  for (const row of subagentTree(agents)) {
+    if (row.depth === 0) groups.push({ agent: row.agent, nested: [], nestedRunning: false });
+    else {
+      const group = groups.at(-1)!;
+      group.nested.push(row);
+      group.nestedRunning ||= row.agent.status === "running";
+    }
+  }
+
+  const members = (group: SubagentGroup) => [group.agent, ...group.nested.map((row) => row.agent)];
+  const lastWrite = (group: SubagentGroup) => Math.max(...members(group).map((agent) => agent.updatedAt));
+  const kept = groups.filter((group) => members(group).some(matches));
+  const isRunning = (group: SubagentGroup) => group.nestedRunning || group.agent.status === "running";
+  return {
+    running: kept.filter(isRunning).sort((a, b) => b.agent.startedAt - a.agent.startedAt),
+    finished: kept.filter((group) => !isRunning(group)).sort((a, b) => lastWrite(b) - lastWrite(a)),
+  };
+}
+
 /** How many are running: the rail's count. */
 export function runningCount(agents: readonly SubagentInfo[] | undefined): number {
   return agents?.filter((agent) => agent.status === "running").length ?? 0;

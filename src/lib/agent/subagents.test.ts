@@ -63,6 +63,13 @@ describe("parseMeta", () => {
     });
   });
 
+  test("reads an agent's own worktree as well as one it inherited", () => {
+    expect(parseMeta(metaFor({ worktreePath: "/own" })).worktreePath).toBe("/own");
+    expect(parseMeta(metaFor({ worktreePath: "/own", inheritedWorktreePath: "/w" })).worktreePath).toBe("/own");
+    expect(parseMeta(metaFor({ worktreePath: "", inheritedWorktreePath: "/w" })).worktreePath).toBe("/w");
+    expect(parseMeta(metaFor()).worktreePath).toBeNull();
+  });
+
   test("answers nulls, not errors, for anything malformed", () => {
     expect(parseMeta(null)).toMatchObject({ agentType: null, depth: null, background: null, finished: false });
     expect(parseMeta({ agentType: 3, spawnDepth: "2", requestShape: "sideways", finished: "yes" })).toMatchObject({
@@ -188,6 +195,26 @@ describe("listSubagents", () => {
     const session = makeSession();
     expect(await listSubagents(session.subagentsDir, busy)).toEqual([]);
     expect(await listSubagents(null, busy)).toEqual([]);
+  });
+
+  test("reads a file again only once it has changed", async () => {
+    const session = makeSession();
+    const { transcript } = writeAgent(session, {
+      id: "a1",
+      meta: metaFor(),
+      lines: [line.prompt("a1", "go"), line.text("a1", "done", "end_turn")],
+    });
+    const status = async () => (await listSubagents(session.subagentsDir, busy))[0]!.status;
+    const settled = new Date(Date.now() + 60_000);
+    fs.utimesSync(transcript, settled, settled);
+    expect(await status()).toBe("finished");
+    // Same size and time, so what it holds now is not looked at.
+    fs.writeFileSync(transcript, " ".repeat(fs.statSync(transcript).size));
+    fs.utimesSync(transcript, settled, settled);
+    expect(await status()).toBe("finished");
+    const later = new Date(settled.getTime() + 1000);
+    fs.utimesSync(transcript, later, later);
+    expect(await status()).toBe("running");
   });
 
   test("lists top-level, nested and workflow agents with their meta and status", async () => {

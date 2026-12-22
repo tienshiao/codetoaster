@@ -287,14 +287,18 @@ describe("SubagentsSection", () => {
   test("draws the tree and opens a subagent as a preview tab labelled by its description", async () => {
     agents = [
       agent("a1", { startedAt: 1 }),
-      agent("a2", { parentAgentId: "a1", depth: 2, startedAt: 2, status: "finished", worktreePath: "/w/agent-a2" }),
+      agent("a2", { parentAgentId: "a1", depth: 2, startedAt: 2, worktreePath: "/w/parser" }),
+      agent("a3", { startedAt: 3, worktreePath: "/w/agent-a863bc" }),
     ];
     const open = vi.fn();
     mount(<SubagentsSection root={root} open={open} handlers={{ onClick: vi.fn(), onDoubleClick: vi.fn() }} />);
     const child = await screen.findByText("Agent a2");
     const row = child.closest("button")!;
-    expect(row.style.paddingLeft).toBe("20px");
-    expect(screen.getByText("@agent-a2")).toBeTruthy();
+    expect(child.closest<HTMLElement>("[role=treeitem]")!.style.paddingLeft).toBe("16px");
+    expect(screen.getByText("@parser")).toBeTruthy();
+    // A generated name stays in the tooltip.
+    expect(screen.queryByText("@agent-a863bc")).toBeNull();
+    expect(screen.getByText("Agent a3").closest("button")!.title).toContain("/w/agent-a863bc");
     fireEvent.click(row);
     expect(open).toHaveBeenCalledWith({ kind: "subagent", agentId: "a2", label: "Agent a2" });
   });
@@ -303,6 +307,55 @@ describe("SubagentsSection", () => {
     agents = [];
     mount(<SubagentsSection root={root} open={vi.fn()} handlers={{ onClick: vi.fn(), onDoubleClick: vi.fn() }} />);
     expect(await screen.findByText("No subagents in this conversation.")).toBeTruthy();
+  });
+});
+
+describe("SubagentsSection with many agents", () => {
+  const section = () => (
+    <SubagentsSection root={root} open={vi.fn()} handlers={{ onClick: vi.fn(), onDoubleClick: vi.fn() }} />
+  );
+  const labels = () =>
+    screen.getAllByRole("treeitem").map((row) => row.getAttribute("data-agent-id"));
+  const done = (id: string, at: number, overrides: Partial<SubagentInfo> = {}) =>
+    agent(id, { status: "finished", startedAt: at, updatedAt: at, ...overrides });
+
+  test("folds a finished group, and keeps what the user chose across a remount", async () => {
+    agents = [done("a1", 1), done("a2", 2, { parentAgentId: "a1" })];
+    const first = mount(section());
+    await screen.findByText("Agent a1");
+    expect(labels()).toEqual(["a1"]);
+    expect(screen.getByText("+1")).toBeTruthy();
+    // Short enough to read, so there is no filter.
+    expect(screen.queryByPlaceholderText("Filter subagents")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Unfold Agent a1"));
+    expect(labels()).toEqual(["a1", "a2"]);
+    first.unmount();
+    mount(section());
+    await screen.findByText("Agent a1");
+    expect(labels()).toEqual(["a1", "a2"]);
+  });
+
+  test("shows running first and the latest finished, the older on request or by filter", async () => {
+    agents = [
+      agent("run", { startedAt: 0 }),
+      ...Array.from({ length: 14 }, (_, i) => done(`d${i}`, i + 1)),
+      done("hidden", 1, { parentAgentId: "d0", description: "Needle" }),
+    ];
+    mount(section());
+    await screen.findByText("Agent run");
+    expect(labels()).toEqual(["run", ...Array.from({ length: 10 }, (_, i) => `d${13 - i}`)]);
+    expect(screen.getByText("Finished")).toBeTruthy();
+    fireEvent.click(screen.getByText("Show 4 older"));
+    expect(labels()).toHaveLength(15);
+    fireEvent.click(screen.getByText("Show only the latest"));
+
+    const filter = screen.getByPlaceholderText("Filter subagents");
+    fireEvent.change(filter, { target: { value: "needle" } });
+    expect(labels()).toEqual(["d0", "hidden"]);
+    fireEvent.change(filter, { target: { value: "nothing like it" } });
+    expect(screen.getByText("No matching subagents.")).toBeTruthy();
+    fireEvent.keyDown(filter, { key: "Escape" });
+    expect(labels()).toHaveLength(11);
   });
 });
 

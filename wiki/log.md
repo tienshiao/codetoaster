@@ -1,6 +1,7 @@
 # Wiki Update Log
 
 ## 2026-12-21
+* **Update**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-175: the list grouped by top-level agent, running first, finished folded and capped at 10, a filter past 8 agents, and file readings kept by size and mtime.
 * **Update**: [Subagent transcripts](/modules/subagent-transcripts.md) and [Markdown preview](/modules/markdown-preview.md) for TASK-174: transcripts render as markdown in the preview's `untrusted` mode (nothing remote loads), a hand-back shows open as the report, and tool input reads as fields.
 * **Update**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-173.2: the Explorer's Subagents section beside Processes (shown once a task has any, the running count on the rail), the `subagent` tab keyed by agent id with its label outside the key, the read-only pane that reads on by offset and follows the end or holds the reader's place, the frame sent when a watched task's state moves, and why the watcher tests use a fake stream.
 * **Creation**: [Subagent transcripts](/modules/subagent-transcripts.md) for TASK-173.1: the observed `<sessionId>/subagents/` layout and meta fields, what becomes an entry, the status ladder (files, then the parent's lifecycle and agent state, then the last Stop's `background_tasks` ids), the recursive watch on the transcript's directory and its `subagents` frame, and the two routes with offset reads of complete lines.

@@ -5,7 +5,7 @@ description: A task's Claude Code subagents are listed and followed live from th
 tags: [module, agent, subagents, transcripts, watcher, hooks]
 level: project
 status: draft
-generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:00:00Z }
+generated: { by: claude-code/claude-opus-5-6, at: 2026-12-22T06:55:00Z }
 sources:
   - id: subagents
     resource: ../../src/lib/agent/subagents.ts
@@ -42,7 +42,8 @@ The layout is internal to Claude Code and undocumented. It was observed on 2.1.3
   agent-<id>.jsonl                         one subagent's conversation
   agent-<id>.meta.json                     agentType, description, name, spawnDepth,
                                            parentAgentId, requestShape, model,
-                                           inheritedWorktreePath, finished, toolUseId
+                                           worktreePath (its own), inheritedWorktreePath
+                                           (its launcher's), finished, toolUseId
   agent-<id>.forked-skill.json             skill-launched agents (ignored)
   workflows/<workflowId>/agent-<id>.*      agents a Workflow run started
 ```
@@ -80,7 +81,14 @@ These are in the browser half (TASK-173.2).
 
 **Rail item.** Subagents is an Explorer section beside Processes. Subagents run inside the parent `claude` process, so they never appear under Processes. The rail shows the item for a task root once the task has any subagents, or while Subagents is the section on screen. A task that never fans out would otherwise carry an item that always opens onto nothing. The item's count is the number of subagents running, so it reads with the panel shut.[^section]
 
-**The tree.** `subagentTree` builds it from `parentAgentId`. An agent whose parent is not listed, such as a workflow's agent, sits at the top. Each row shows a status dot (running as busy, finished as idle, stopped as exited), the description, the agent type and the worktree it runs in.
+**The list (TASK-175).** A conversation keeps every subagent it ever launched, so a coordinator that hands out tickets collects many. `subagentGroups` takes the tree `subagentTree` builds from `parentAgentId` and makes one group per top-level agent. An agent whose parent is not listed, such as a workflow's agent, is top-level.
+
+- **Order.** Groups with anything running come first, the latest started on top. Start time does not move, whereas ordering by activity would swap rows on every line written. The rest follow under a Finished heading, the latest to write first.
+- **Folding.** Nested agents fold under their group's row, which counts them. A group is open while a nested agent runs, unless the user has folded or opened it. That choice is held in the `explorer` view slot.
+- **Older groups.** Only the latest 10 finished groups show until the rest are asked for.
+- **Filter.** Past 8 agents a filter appears. It matches every word against one agent's description, name, type, workflow, worktree name or id. It searches older and nested agents too, and keeps a matching group whole.
+
+Each row shows a status dot (running as busy, finished as idle, stopped as exited), the description, the worktree unless Claude Code generated its name (`agent-<hex>`), the type unless it is `general-purpose`, and an age: since it started while running, since it last wrote after.[^section]
 
 **Opening a tab.** A click previews a `subagent` tab, and a double-click pins it. The tab key is `subagent:<id>`. The description rides on the descriptor as `label` and is not part of the key, so a tab reopened from `?tab=` shows a short id until the section opens it again.
 
@@ -96,7 +104,7 @@ The preview runs in its `untrusted` mode. A subagent may repeat a page it fetche
 
 # Routes
 
-Both routes read the files fresh on every request. A peer's task is reached through the federation proxy, which forwards any `/api/…` path.[^route]
+The list is read again whenever any agent writes, so what a transcript's tail and a meta file said is kept until the file's size or mtime moves; the transcript route reads its file on every request. A peer's task is reached through the federation proxy, which forwards any `/api/…` path.[^route]
 
 - `GET /api/tasks/:id/subagents` returns `{ live, agents }`, oldest first. A task with no transcript or no subagents gets an empty list, and an unknown task gets 404.
 - `GET /api/tasks/:id/subagents/:agentId/transcript?from=<byte offset>` returns `{ entries, offset, more, reset }`:
